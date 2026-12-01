@@ -179,7 +179,8 @@ export function trackPitch(x, sr, opts = {}) {
   let maxRms = 0;
   for (let i = 0; i < n; i++) if (rms[i] > maxRms) maxRms = rms[i];
   const noise = n ? percentile(rms, 0.1) : 0;
-  const gate = Math.max(noise * 2.5, maxRms * 0.012, 2e-4);
+  // 조용한 구간의 2.5배를 문턱으로 쓰되, 쉬지 않고 계속 부른 녹음에서는 문턱이 목소리까지 올라가지 않게 막는다
+  const gate = Math.max(Math.min(noise * 2.5, maxRms * 0.1), maxRms * 0.012, 2e-4);
 
   // 비터비: 상태 = 후보들 + 무성(-1)
   const UNV = 0.22, SW = 0.08, K = 6;
