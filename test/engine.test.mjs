@@ -98,5 +98,14 @@ check('안정성 값이 나옴', rep.stability != null, rep.stability ? `점수 
   check('기준을 쓴 결과도 가성이 나옴', rep4.register.calibrated && rep4.register.falsetto > 0.05 && rep4.register.chest > 0.3, `진성 ${(100 * rep4.register.chest).toFixed(0)}% 가성 ${(100 * rep4.register.falsetto).toFixed(0)}%`);
 }
 
+// ---- 6. 쉬지 않고 한 음을 계속 낼 때(기준 잡기 녹음처럼) ----
+{
+  const v = addNoise(renderVoice([{ start: 0, dur: 4, midi: 60 }], sr, 4, { seed: 3, vibrato: false }), 0.001);
+  const tr = trackPitch(v, sr);
+  let voiced = 0;
+  for (const f of tr.f0) if (f > 0) voiced++;
+  check('쉼 없는 녹음에서도 목소리를 잡음', voiced / tr.f0.length > 0.9, (100 * voiced / tr.f0.length).toFixed(0) + '%');
+}
+
 console.log(fails ? `\n실패 ${fails}개` : '\n모두 통과');
 process.exit(fails ? 1 : 0);
