@@ -1,0 +1,15 @@
+{
+  "name": "sing-coach",
+  "private": true,
+  "type": "module",
+  "license": "AGPL-3.0",
+  "scripts": {
+    "serve": "npx --yes serve -l 8080 .",
+    "test": "node test/engine.test.mjs",
+    "test:browser": "node test/e2e-file.mjs"
+  },
+  "devDependencies": {
+    "essentia.js": "0.1.3",
+    "playwright-core": "^1.50.0"
+  }
+}

@@ -1,0 +1,216 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>노래 코치</title>
+<meta name="description" content="노래를 듣고 음정·박자·진성과 가성을 분석해 주는 연습 사이트. 녹음은 내 기기 밖으로 나가지 않아요.">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27%3E%3Crect width=%2732%27 height=%2732%27 rx=%278%27 fill=%27%230c0d12%27/%3E%3Ccircle cx=%2716%27 cy=%2716%27 r=%277%27 fill=%27%23ffb454%27/%3E%3C/svg%3E">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<header class="top">
+  <button class="brand" data-view="home" aria-label="처음으로"><span class="dot"></span>노래 코치</button>
+  <nav>
+    <button data-view="home" class="navbtn on">부르기</button>
+    <button data-view="history" class="navbtn">기록</button>
+  </nav>
+</header>
+
+<main>
+  <!-- 유튜브 재생기는 부르는 화면과 리포트 화면이 같이 쓴다 -->
+  <div id="playerDock" hidden><div id="playerBox"><div id="yt"></div></div></div>
+
+  <!-- 처음 화면 -->
+  <section id="v-home">
+    <div class="hero">
+      <h1>부르면, 어디가 어떻게 틀렸는지 알려 줘요</h1>
+      <p>음정, 박자, 진성·가성을 구간별로 보여 줘요. 녹음은 이 기기 밖으로 나가지 않아요.</p>
+    </div>
+
+    <div class="card">
+      <h2>무엇에 맞춰 부를까요?</h2>
+      <div class="seg" id="srcSeg" role="tablist">
+        <button data-src="yt" class="on">유튜브</button>
+        <button data-src="file">오디오 파일</button>
+        <button data-src="tab">다른 탭 소리</button>
+        <button data-src="free">반주 없이</button>
+      </div>
+      <div class="srcpane" data-pane="yt">
+        <label for="ytUrl">유튜브 주소</label>
+        <input id="ytUrl" type="text" inputmode="url" placeholder="https://www.youtube.com/watch?v=…" autocomplete="off">
+        <p class="hint">노래방 영상(가이드 멜로디가 있는 것)이나 원곡 영상 모두 돼요. 영상 소리에서 멜로디를 뽑아 내 노래와 비교해요.</p>
+        <div id="recent"></div>
+        <p class="warn" id="noCapture" hidden>이 브라우저는 탭 소리 공유를 지원하지 않아요. PC의 크롬이나 엣지에서 열거나, "오디오 파일"·"반주 없이"를 써 주세요.</p>
+      </div>
+      <div class="srcpane" data-pane="file" hidden>
+        <label for="fileIn">내 기기의 노래 파일(mp3, m4a, wav 등)</label>
+        <input id="fileIn" type="file" accept="audio/*,video/mp4,video/webm">
+        <p class="hint">파일은 올라가지 않고 이 기기에서만 읽어요. 폰에서도 돼요.</p>
+      </div>
+      <div class="srcpane" data-pane="tab" hidden>
+        <p class="hint">사이트 안에 넣을 수 없게 막아 둔 영상일 때 써요. 시작을 누르고, 노래가 재생될 탭을 고른 뒤 "탭 오디오도 공유"를 켜 주세요. 그 탭에서 노래를 틀고 부르다가, 여기로 돌아와 끝내기를 누르면 돼요.</p>
+        <label for="tabTitle">노래 제목(기록에 남길 이름)</label>
+        <input id="tabTitle" type="text" placeholder="예: 밤편지" autocomplete="off">
+      </div>
+      <div class="srcpane" data-pane="free" hidden>
+        <p class="hint">아무 노래나 그냥 부르면 돼요. 원곡과 비교는 못 하지만, 음이 눈금에 정확히 앉는지, 뒤로 갈수록 처지는지, 긴 음이 흔들리는지, 진성·가성 비율을 볼 수 있어요.</p>
+        <label for="freeTitle">노래 제목(기록에 남길 이름)</label>
+        <input id="freeTitle" type="text" placeholder="예: 밤편지" autocomplete="off">
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>준비</h2>
+      <div class="prep">
+        <div class="preprow">
+          <div class="prepmain">
+            <strong>마이크</strong>
+            <span class="state" id="micState">꺼져 있어요</span>
+          </div>
+          <div class="prepact">
+            <select id="micSel" aria-label="마이크 고르기" hidden></select>
+            <button id="micBtn" class="ghost">마이크 켜기</button>
+          </div>
+          <div class="meter wide"><i id="homeMicBar"></i></div>
+          <p class="hint">반주가 마이크에 섞이면 음을 못 읽어요. 반드시 이어폰으로 들으면서 불러 주세요. 블루투스 이어폰의 마이크는 음질이 떨어지니, 마이크는 PC나 폰의 것을 고르는 게 좋아요.</p>
+        </div>
+        <div class="preprow">
+          <div class="prepmain">
+            <strong>지연 맞추기</strong>
+            <span class="state" id="latState">아직 안 했어요 (안 해도 분석은 돼요)</span>
+          </div>
+          <div class="prepact"><button id="latBtn" class="ghost">맞추기</button></div>
+          <p class="hint">이어폰으로 소리가 나오고 마이크로 다시 들어오기까지 걸리는 시간을 재요. 해 두면 "전체적으로 늦게 부른다" 같은 박자 판단이 정확해져요. 이어폰을 바꾸면 다시 해 주세요.</p>
+        </div>
+        <div class="preprow">
+          <div class="prepmain">
+            <strong>진성·가성 기준 잡기</strong>
+            <span class="state" id="regState">아직 안 했어요 (일반 기준으로 추정해요)</span>
+          </div>
+          <div class="prepact"><button id="regBtn" class="ghost">기준 잡기</button></div>
+          <p class="hint">같은 음을 진성과 가성으로 한 번씩 불러 내 목소리의 기준을 만들어요. 20초쯤 걸려요.</p>
+        </div>
+      </div>
+    </div>
+
+    <button class="primary big" id="goStage">부르러 가기</button>
+    <p class="err" id="homeErr" hidden></p>
+  </section>
+
+  <!-- 부르는 화면 -->
+  <section id="v-stage" hidden>
+    <div class="stagehead">
+      <h2 id="stageTitle">노래</h2>
+      <span class="chip" id="stageChip">준비</span>
+    </div>
+    <div class="card flush">
+      <div class="rollwrap">
+        <canvas id="roll"></canvas>
+        <div class="nowNote"><b id="nowName">–</b><span id="nowCents"></span></div>
+        <div class="legend"><span><i style="background:#ffb454"></i>내 목소리</span><span id="legGuide" hidden><i style="background:#5fd4c4"></i>지난번에 뽑아 둔 멜로디</span></div>
+      </div>
+      <div class="meters">
+        <div><span>마이크</span><div class="meter"><i id="micBar"></i></div></div>
+        <div id="tabMeterRow"><span>노래 소리</span><div class="meter"><i id="tabBar" class="tab"></i></div></div>
+        <div class="time" id="recTime">0:00</div>
+      </div>
+    </div>
+    <p class="stagemsg" id="stageMsg"></p>
+    <div class="btnrow">
+      <button class="primary big" id="btnStart">시작</button>
+      <button class="primary big" id="btnOtherTab" hidden>새 탭에서 열어서 부르기</button>
+      <button class="primary big" id="btnFinish" hidden>끝내고 분석하기</button>
+      <button class="ghost big" id="btnCancel">나가기</button>
+    </div>
+    <ul class="tips" id="stageTips"></ul>
+  </section>
+
+  <!-- 리포트 -->
+  <section id="v-report" hidden>
+    <div class="stagehead">
+      <h2 id="repTitle">리포트</h2>
+      <span class="chip" id="repMeta"></span>
+    </div>
+    <p class="headline" id="repHeadline"></p>
+    <div class="scores" id="repScores"></div>
+    <div class="card" id="regCard">
+      <h3>진성·가성 <small>(추정)</small></h3>
+      <div class="regbar" id="regBar"></div>
+      <div class="regleg"><span><i style="background:#ff9f5a"></i>진성 <b id="regChest"></b></span><span><i style="background:#c79bff"></i>중간 <b id="regMix"></b></span><span><i style="background:#7cc4ff"></i>가성 <b id="regFal"></b></span></div>
+      <p class="hint" id="regNote"></p>
+    </div>
+    <div class="card">
+      <h3>코칭</h3>
+      <div id="findings"></div>
+    </div>
+    <div class="card flush">
+      <div class="cardpad">
+        <h3>음정 그림</h3>
+        <div class="legend static">
+          <span><i style="background:#ffb454"></i>내 목소리</span>
+          <span class="refonly"><i style="background:#5fd4c4"></i>맞음</span>
+          <span class="refonly"><i style="background:#ffd166"></i>살짝 어긋남</span>
+          <span class="refonly"><i style="background:#ff6b6b"></i>틀림</span>
+          <span class="refonly"><i style="background:#4a5068"></i>안 부름</span>
+          <span><i style="background:#ff9f5a"></i>진성</span><span><i style="background:#7cc4ff"></i>가성</span>
+        </div>
+      </div>
+      <canvas id="repCanvas"></canvas>
+      <canvas id="repOver" title="눌러서 이동"></canvas>
+      <div class="cardpad repctl">
+        <button class="ghost" id="repPlayMine">내 녹음 듣기</button>
+        <button class="ghost" id="repPlayRef">원곡 듣기</button>
+        <button class="ghost" id="repStop" hidden>멈추기</button>
+        <span class="spacer"></span>
+        <button class="ghost sm" id="zoomOut" aria-label="넓게 보기">넓게</button>
+        <button class="ghost sm" id="zoomIn" aria-label="자세히 보기">자세히</button>
+      </div>
+    </div>
+    <div class="card" id="worstCard">
+      <h3>아쉬운 구간</h3>
+      <div id="worst"></div>
+    </div>
+    <div class="card" id="caveatCard">
+      <h3>알아 둘 점</h3>
+      <ul class="caveats" id="caveats"></ul>
+    </div>
+    <div class="btnrow">
+      <button class="primary big" id="repAgain">다시 부르기</button>
+      <button class="ghost big" id="repHome">처음으로</button>
+    </div>
+  </section>
+
+  <!-- 기록 -->
+  <section id="v-history" hidden>
+    <div class="stagehead"><h2>기록</h2><span class="chip" id="histCount"></span></div>
+    <div id="histList"></div>
+    <button class="ghost big" id="histClear" hidden>기록 모두 지우기</button>
+  </section>
+</main>
+
+<!-- 진행 중 -->
+<div class="overlay" id="busy" hidden>
+  <div class="sheet">
+    <h3 id="busyText">분석하고 있어요</h3>
+    <div class="progress"><i id="busyBar"></i></div>
+    <p class="hint">녹음은 이 기기 안에서만 처리돼요.</p>
+  </div>
+</div>
+
+<!-- 지연 맞추기 / 기준 잡기 -->
+<div class="overlay" id="modal" hidden>
+  <div class="sheet">
+    <h3 id="modalTitle"></h3>
+    <div id="modalBody"></div>
+    <div class="btnrow" id="modalBtns"></div>
+  </div>
+</div>
+
+<footer class="foot">
+  <p>멜로디 추출에 <a href="https://essentia.upf.edu/essentiajs" target="_blank" rel="noopener">Essentia.js</a>(AGPL-3.0)를 써요. <a href="https://github.com/kuyh2185/sing-coach" target="_blank" rel="noopener">소스 코드</a></p>
+</footer>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>
