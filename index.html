@@ -106,11 +106,25 @@
       <h2 id="stageTitle">노래</h2>
       <span class="chip" id="stageChip">준비</span>
     </div>
-    <div class="card flush">
-      <div class="rollwrap">
-        <canvas id="roll"></canvas>
-        <div class="nowNote"><b id="nowName">–</b><span id="nowCents"></span></div>
-        <div class="legend"><span><i style="background:#ffb454"></i>내 목소리</span><span id="legGuide" hidden><i style="background:#5fd4c4"></i>지난번에 뽑아 둔 멜로디</span></div>
+    <div class="card flush stagecard">
+      <div class="livescores">
+        <div class="ls"><span>음정</span><b id="lsPitch">—</b><small>/100</small></div>
+        <div class="ls"><span>박자</span><b id="lsRhythm">—</b><small>/100</small></div>
+        <div class="ls total"><span>종합</span><b id="lsTotal">—</b><small>/100</small></div>
+      </div>
+      <div class="chart">
+        <div class="charthead">
+          <b>원곡 기준 음정</b>
+          <span class="livestatus" id="liveStatus">측정 대기</span>
+          <span class="nowNote"><b id="nowName">–</b><span id="nowCents"></span></span>
+        </div>
+        <div class="rollwrap"><canvas id="roll"></canvas></div>
+        <div class="chartfoot">
+          <span id="legGuide" hidden><i class="sq"></i>네모 원곡 기준</span>
+          <span><i class="ln"></i>선 라이브 음정</span>
+          <span class="spacer"></span>
+          <span id="liveCount"></span>
+        </div>
       </div>
       <div class="meters">
         <div><span>마이크</span><div class="meter"><i id="micBar"></i></div></div>
@@ -122,6 +136,7 @@
     <div class="btnrow">
       <button class="primary big" id="btnStart">시작</button>
       <button class="primary big" id="btnOtherTab" hidden>새 탭에서 열어서 부르기</button>
+      <button class="ghost big" id="btnPrefetch" hidden>멜로디 미리 받기</button>
       <button class="primary big" id="btnFinish" hidden>끝내고 분석하기</button>
       <button class="ghost big" id="btnCancel">나가기</button>
     </div>

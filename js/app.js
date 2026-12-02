@@ -1,9 +1,10 @@
 // 화면 흐름: 처음 → 부르기 → 분석 → 리포트, 그리고 기록·보정 창.
 import { AudioIO, monoOf, measureLatency } from './audio.js';
-import { HOP, hzToMidi, noteKo, noteName, segmentNotes, median } from './dsp.js';
+import { HOP, hzToMidi, noteKo, noteName, segmentNotes, median, percentile } from './dsp.js';
+import { makeLiveJudge } from './live.js';
 import { fitRegisterModel } from './analyze.js';
 import { coach, mmss } from './coach.js';
-import { drawLive, drawReport, drawOverview, drawReplay, barsOf, GRADE } from './draw.js';
+import { drawStage, drawReport, drawOverview, drawReplay, barsOf, GRADE } from './draw.js';
 import { data, save, getMelody, putMelody } from './store.js';
 import { makePractice, DRILLS, THEORY } from './practice.js';
 import { playTones, stopTones } from './tone.js';
@@ -38,7 +39,7 @@ const S = {
   trail: [], center: 60, guideShift: 0, silentTab: 0,
   rep: null, mic: null, advice: null, session: null,
   rv: { start: 0, span: 20, cursor: null },
-  song: null, loop: null, rp: null,
+  song: null, loop: null, rp: null, live: null, gRange: null, pre: null, liveKey: '', lo: 48, hi: 68,
   hooks: {},
 };
 window.__app = { io, S, call, data };
@@ -49,6 +50,7 @@ function show(view) {
   if (S.view === 'stage' && view !== 'stage' && S.rec) cancelRec();
   if (view === 'home' || view === 'history' || view === 'practice') { stopAllSound(); io.closeTab(); }
   if (S.view === 'practice' && view !== 'practice') practice.stop();
+  if (S.pre && view !== 'stage') S.pre.cancel = true;
   S.view = view;
   for (const v of ['home', 'stage', 'report', 'history', 'practice']) $('v-' + v).hidden = v !== view;
   document.querySelectorAll('.navbtn').forEach((b) => b.classList.toggle('on', b.dataset.view === (view === 'history' || view === 'practice' ? view : 'home')));
@@ -129,9 +131,25 @@ $('fileIn').addEventListener('change', async () => {
   homeErr('');
   try {
     const buf = await io.decodeFile(f);
-    S.file = { buffer: buf, mono: monoOf(buf), name: f.name.replace(/\.[^.]+$/, ''), t0: 0 };
+    S.file = { buffer: buf, mono: monoOf(buf), name: f.name.replace(/\.[^.]+$/, ''), t0: 0, guide: null, f0: null };
+    S.file.prep = prepFileMelody(S.file);
   } catch (e) { S.file = { buffer: null, mono: null, name: '', t0: 0 }; homeErr('이 파일은 읽지 못했어요. mp3, m4a, wav 같은 소리 파일인지 확인해 주세요.'); }
 });
+// 오디오 파일은 부르기 전에 멜로디를 뽑아 두고(같은 파일은 저장해 둔 것을 씀), 첫 번째부터 원곡 막대를 보여 준다
+async function prepFileMelody(F) {
+  try {
+    const key = 'file:' + F.name + ':' + F.mono.length;
+    let mel = await getMelody(key);
+    if (!mel || !mel.f0) {
+      const out = await call({ cmd: 'melody', signal: F.mono.slice(), sr: io.sr });
+      mel = { f0: out.f0, title: F.name, at: Date.now() };
+      await putMelody(key, mel);
+    }
+    F.f0 = mel.f0; F.guide = guideNotes(mel.f0);
+  } catch (e) { console.warn('멜로디 미리 뽑기 실패', e); F.prepFailed = true; }
+  F.prep = null;
+  if (S.file === F && S.view === 'stage' && S.src === 'file' && !S.rec) { resetLive(); setRecUi(false); stageMsg(); }
+}
 
 function homeErr(t) { $('homeErr').textContent = t; $('homeErr').hidden = !t; }
 function parseYt(s) {
@@ -182,7 +200,7 @@ async function setupPlayer(videoId) {
         readTitle();
         mapSample();
         if (e.data === 0 && S.rec) finish();
-        if (e.data === 1 && !S.rec && S.view === 'stage') stageMsg('지금은 듣기만 하는 중이에요. 녹음하려면 아래 시작 버튼을 눌러 주세요.');
+        if (e.data === 1 && !S.rec && !S.pre && S.view === 'stage') stageMsg('지금은 듣기만 하는 중이에요. 녹음하려면 아래 시작 버튼을 눌러 주세요.');
       },
       onError: (e) => {
         Y.error = e.data === 101 || e.data === 150 ? 'embed' : 'other';
@@ -200,7 +218,7 @@ function readTitle() {
 function mapSample() {
   const p = S.yt.player;
   if (!p || !p.getCurrentTime || !io.ctx) return null;
-  const smp = { ct: io.ctx.currentTime, vt: p.getCurrentTime(), playing: p.getPlayerState() === 1, at: performance.now() / 1000 };
+  const smp = { ct: io.ctx.currentTime, vt: p.getCurrentTime(), playing: p.getPlayerState() === 1, at: performance.now() / 1000, rate: p.getPlaybackRate ? p.getPlaybackRate() : 1 };
   S.yt.last = smp;
   if (S.rec && io.recStart != null) S.yt.map.push({ rt: smp.ct - io.recStart, vt: smp.vt, playing: smp.playing });
   return smp;
@@ -214,11 +232,6 @@ function videoTimeAt(rt) {
   if (s.rt > rt) return s.vt;
   return s.playing ? s.vt + Math.min(rt - s.rt, 1) : s.vt;
 }
-function videoNow() {
-  const l = S.yt.last;
-  if (!l) return 0;
-  return l.playing ? l.vt + (performance.now() / 1000 - l.at) : l.vt;
-}
 function guideNotes(f0) {
   const midi = new Float32Array(f0.length);
   for (let i = 0; i < f0.length; i++) midi[i] = f0[i] > 0 ? hzToMidi(f0[i]) : NaN;
@@ -227,8 +240,8 @@ function guideNotes(f0) {
 
 // ---------- 부르는 화면 ----------
 const TIPS = {
-  yt: ['이어폰으로 들으면서 불러 주세요. 스피커로 틀면 반주가 마이크에 섞여요.', '시작을 누르면 "이 탭 공유" 창이 떠요. "탭 오디오도 공유"가 켜진 채로 허용해 주세요.', '부르고 싶은 부분부터 재생해도 돼요. 끝까지 안 불러도 부른 만큼만 분석해요.', '같은 영상을 두 번째 부를 때부터는 지난번에 뽑아 둔 멜로디가 음정 막대로 미리 보여요.'],
-  file: ['이어폰으로 들으면서 불러 주세요.', '시작을 누르면 노래가 처음부터 재생돼요.'],
+  yt: ['이어폰으로 들으면서 불러 주세요. 스피커로 틀면 반주가 마이크에 섞여요.', '시작을 누르면 "이 탭 공유" 창이 떠요. "탭 오디오도 공유"가 켜진 채로 허용해 주세요.', '부르고 싶은 부분부터 재생해도 돼요. 끝까지 안 불러도 부른 만큼만 분석해요.', '처음 부르는 영상은 "멜로디 미리 받기"를 누르면 2배속으로 한 번 틀어서 원곡 막대를 만들어요. 안 받고 그냥 불러도 되고, 그러면 두 번째부터 막대가 나와요.', '막대가 가운데 세로선에 닿을 때 그 높이로 부르면 돼요. 막대가 끝나는 순간 퍼펙트·그레이트·굿·미스가 떠요.'],
+  file: ['이어폰으로 들으면서 불러 주세요.', '시작을 누르면 노래가 처음부터 재생돼요.', '막대가 가운데 세로선에 닿을 때 그 높이로 부르면 돼요. 막대가 끝나는 순간 판정이 떠요.'],
   tab: ['시작을 누른 뒤 노래를 틀 탭을 고르고, "탭 오디오도 공유"를 켜 주세요.', '그 탭에서 노래를 틀고 이어폰으로 들으면서 부른 다음, 여기로 돌아와 끝내기를 눌러 주세요.'],
   free: ['조용한 곳에서, 마이크와 한 뼘쯤 떨어져 불러 주세요.', '15초 넘게 불러야 분석할 수 있어요.'],
 };
@@ -243,25 +256,73 @@ async function enterStage(videoId) {
   if (S.src === 'yt') {
     await setupPlayer(videoId);
     const mel = await getMelody(videoId);
-    if (mel && mel.f0 && S.yt.videoId === videoId) { S.yt.guide = guideNotes(mel.f0); $('legGuide').hidden = !S.yt.guide.length; }
+    if (mel && mel.f0 && S.yt.videoId === videoId) S.yt.guide = guideNotes(mel.f0);
   }
+  S.guideShift = 0;
+  resetLive();
+  setRecUi(false);
   show('stage');
   stageMsg();
 }
+
+// ---------- 실시간 판정 ----------
+function currentGuide() {
+  if (S.src === 'yt') return S.yt.guide;
+  if (S.src === 'file') return S.file.guide;
+  return null;
+}
+function resetLive() {
+  const gd = currentGuide();
+  S.live = gd && gd.length ? makeLiveJudge(gd) : null;
+  if (S.live) { const ms = gd.map((n) => n.midi); S.gRange = [percentile(ms, 0.08), percentile(ms, 0.92)]; }
+  $('legGuide').hidden = !S.live;
+  S.liveKey = '';
+  renderLiveScores();
+}
+function renderLiveScores() {
+  const st = S.live ? S.live.stats : null;
+  let status;
+  if (!S.live) status = S.src === 'yt' ? (S.pre ? '멜로디 받는 중' : '원곡 막대 없음') : S.src === 'file' ? (S.file.prep ? '멜로디 준비 중…' : '원곡 막대 없음') : '원곡 없이 부르기';
+  else status = S.rec ? (st.judged ? '측정 중' : '측정 대기') : '준비';
+  const v = (x) => (x == null ? '—' : String(x));
+  const key = [status, st && st.pitch, st && st.rhythm, st && st.overall, st && st.judged].join('|');
+  if (key === S.liveKey) return;
+  S.liveKey = key;
+  $('liveStatus').textContent = status;
+  $('lsPitch').textContent = v(st && st.pitch); $('lsRhythm').textContent = v(st && st.rhythm); $('lsTotal').textContent = v(st && st.overall);
+  $('liveCount').textContent = st ? `판정 ${st.judged}/${st.total}` : '';
+}
+// 오디오 시계 ct일 때 재생 중인 노래 시각
+function songAt(ct) {
+  if (S.src === 'file') return S.rec ? ct - S.file.t0 : 0;
+  if (S.src === 'yt') { const l = S.yt.last; if (!l) return 0; return l.playing ? l.vt + (ct - l.ct) * (l.rate || 1) : l.vt; }
+  return null;
+}
+// 이어폰으로 들은 소리가 내 목소리로 마이크에 다시 들어오기까지(지연 맞추기 값, 없으면 보통값)
+const lagSec = () => ((data.latency && data.latency.mic) || 150) / 1000;
 function setRecUi(on) {
   $('btnStart').hidden = on; $('btnFinish').hidden = !on;
+  $('btnPrefetch').hidden = on || !(S.src === 'yt' && !S.yt.error && !(S.yt.guide && S.yt.guide.length));
+  $('btnPrefetch').textContent = '멜로디 미리 받기 (2배속)';
+  const preparing = !on && S.src === 'file' && !!S.file.prep;
+  $('btnStart').disabled = preparing;
   $('btnCancel').textContent = on ? '그만두기(분석 안 함)' : '나가기';
   $('stageChip').textContent = on ? '녹음 중' : '준비';
   $('stageChip').classList.toggle('rec', on);
-  $('btnStart').textContent = S.src === 'yt' ? (io.tabOn ? '재생하고 녹음 시작' : '소리 공유하고 시작') : S.src === 'tab' ? (io.tabOn ? '녹음 시작' : '탭 고르고 시작') : S.src === 'file' ? '재생하고 녹음 시작' : '녹음 시작';
+  $('btnStart').textContent = S.src === 'yt' ? (io.tabOn ? '재생하고 녹음 시작' : '소리 공유하고 시작') : S.src === 'tab' ? (io.tabOn ? '녹음 시작' : '탭 고르고 시작') : S.src === 'file' ? (preparing ? '멜로디 준비 중…' : '재생하고 녹음 시작') : '녹음 시작';
 }
 function stageMsg(text, bad = false) {
   const el = $('stageMsg');
   $('btnOtherTab').hidden = !(S.src === 'yt' && S.yt.error === 'embed');
+  if (S.src === 'yt' && S.yt.error) $('btnPrefetch').hidden = true;
   if (text == null) {
     if (S.src === 'yt' && S.yt.error === 'embed') { text = '이 영상은 올린 곳에서 다른 사이트 안 재생을 막아 뒀어요(TJ 노래방 영상이 그래요). 아래 버튼으로 새 탭에서 열어 부를 수 있어요.'; bad = true; }
     else if (S.src === 'yt' && S.yt.error) { text = '이 영상을 불러오지 못했어요. 주소를 확인해 주세요.'; bad = true; }
-    else text = S.rec ? '녹음 중이에요. 다 부르면 "끝내고 분석하기"를 눌러 주세요.' : '';
+    else if (S.rec) text = '녹음 중이에요. 다 부르면 "끝내고 분석하기"를 눌러 주세요.';
+    else if (S.src === 'yt' && !S.live) text = '이 영상은 처음이라 원곡 막대가 없어요. "멜로디 미리 받기"를 누르면 2배속으로 한 번 틀어서 막대를 만들어요(곡 길이의 절반쯤 걸려요). 그냥 불러도 돼요.';
+    else if (S.src === 'file' && S.file.prep) text = '노래에서 멜로디를 미리 뽑고 있어요. 몇 초면 끝나요.';
+    else if (S.src === 'file' && S.file.prepFailed) text = '멜로디를 미리 뽑지 못했어요. 막대 없이 부르고, 끝난 뒤에 분석해요.';
+    else text = '';
   }
   el.textContent = text; el.classList.toggle('bad', bad);
 }
@@ -281,6 +342,7 @@ $('btnStart').addEventListener('click', async () => {
       }
     }
     await io.ensure();
+    resetLive();
     io.startRec();
     S.rec = true; S.yt.map = []; S.silentTab = 0; S.trail = [];
     if (S.src === 'yt') { S.yt.player.playVideo(); }
@@ -293,6 +355,80 @@ $('btnStart').addEventListener('click', async () => {
   } finally { S.starting = false; }
 });
 $('btnFinish').addEventListener('click', () => finish());
+
+// ---------- 유튜브: 멜로디 미리 받기(2배속으로 한 번 틀어 듣기. 유튜브 배속은 음높이를 그대로 둔다) ----------
+$('btnPrefetch').addEventListener('click', () => { if (S.pre) S.pre.cancel = true; else prefetchMelody(); });
+async function prefetchMelody() {
+  const p = S.yt.player;
+  if (!p || S.yt.error || S.rec) return;
+  if (!io.tabOn) {
+    try { await (S.hooks.openTab ? S.hooks.openTab() : io.openTab(true)); }
+    catch (e) { stageMsg(e.code === 'no-audio' ? '소리가 같이 공유되지 않았어요. 다시 눌러서 "탭 오디오도 공유"를 켠 채로 허용해 주세요.' : '소리 공유를 허용해야 멜로디를 받을 수 있어요.', true); return; }
+  }
+  await io.ensure();
+  const rates = (p.getAvailablePlaybackRates && p.getAvailablePlaybackRates()) || [1];
+  const rate = rates.includes(2) ? 2 : Math.max(1, ...rates.filter((r) => r <= 2));
+  const dur = p.getDuration() || 0;
+  const limit = Math.min(dur, S.hooks.prefetchLimit || dur);
+  const vid = S.yt.videoId;
+  const pre = S.pre = { rate, map: [], cancel: false };
+  $('btnStart').hidden = true;
+  $('btnPrefetch').textContent = '그만 받기';
+  $('stageChip').textContent = '멜로디 받는 중';
+  renderLiveScores();
+  p.setPlaybackRate(rate); p.seekTo(0, true);
+  io.startRec(); p.playVideo();
+  await new Promise((res) => {
+    const iv = setInterval(() => {
+      let vt = 0, stt = -1;
+      try { vt = p.getCurrentTime(); stt = p.getPlayerState(); } catch (e) { /* 재생기 없음 */ }
+      if (io.recStart != null) pre.map.push({ rt: io.ctx.currentTime - io.recStart, vt, playing: stt === 1 });
+      if (!pre.cancel) stageMsg(`멜로디를 받는 중이에요(${rate}배속) ${mmss(vt)} / ${mmss(limit)}. 다 받으면 원곡 막대가 생겨요.`);
+      if (pre.cancel || stt === 0 || vt >= limit - 0.25 || S.view !== 'stage') { clearInterval(iv); res(); }
+    }, 150);
+  });
+  const rec = io.stopRec();
+  try { p.pauseVideo(); p.setPlaybackRate(1); p.seekTo(0, true); } catch (e) { /* 무시 */ }
+  S.pre = null;
+  if (pre.cancel || S.view !== 'stage' || !rec || rec.tabPeak < 0.0002) {
+    setRecUi(false); renderLiveScores();
+    stageMsg(pre.cancel ? '멜로디 받기를 그만뒀어요.' : rec && rec.tabPeak < 0.0002 ? '노래 소리가 들어오지 않았어요. 공유할 때 "탭 오디오도 공유"를 켰는지 확인해 주세요.' : '', !pre.cancel);
+    return;
+  }
+  stageMsg('받은 소리에서 멜로디를 뽑고 있어요…');
+  try {
+    const out = await call({ cmd: 'melody', signal: rec.tab, sr: rec.sr }, [rec.tab.buffer]);
+    const n = Math.ceil(dur / HOP) + 2;
+    const old = await getMelody(vid);
+    const f0 = old && old.f0 && old.f0.length === n ? old.f0 : new Float32Array(n).fill(-1);
+    const cap = ((data.latency && data.latency.cap) || 110) / 1000; // 탭 소리가 녹음에 늦게 들어오는 만큼
+    const m = pre.map;
+    const vAt = (rt) => { // 녹음 시각 → 영상 시각(앞뒤 기록 사이를 이어서)
+      let k = 0;
+      while (k + 1 < m.length && m[k + 1].rt <= rt) k++;
+      if (!m.length || rt < m[0].rt) return null;
+      const a = m[k], b = m[k + 1];
+      if (!a.playing) return a.vt;
+      if (b && b.playing && b.vt >= a.vt && b.vt - a.vt < (b.rt - a.rt) * rate * 2 + 0.3) return a.vt + ((rt - a.rt) / (b.rt - a.rt)) * (b.vt - a.vt);
+      return a.vt + (rt - a.rt) * rate;
+    };
+    const fill = Math.max(1, Math.round(rate));
+    for (let i = 0; i < out.f0.length; i++) {
+      const vt = vAt(i * HOP - cap);
+      if (vt == null) continue;
+      const j = Math.round(vt / HOP);
+      for (let d = 0; d < fill; d++) if (j + d >= 0 && j + d < n) f0[j + d] = out.f0[i];
+    }
+    await putMelody(vid, { f0, title: S.yt.title, at: Date.now(), from: 'prefetch' });
+    if (S.yt.videoId === vid) { S.yt.guide = guideNotes(f0); resetLive(); }
+    setRecUi(false);
+    stageMsg(S.yt.guide && S.yt.guide.length ? `원곡 막대 ${S.yt.guide.length}개를 만들었어요. 이제 시작을 눌러 불러 보세요.` : '이 영상에서는 멜로디를 뽑지 못했어요. 그냥 불러도 분석은 돼요.', !(S.yt.guide && S.yt.guide.length));
+  } catch (e) {
+    console.error(e);
+    setRecUi(false);
+    stageMsg('멜로디를 뽑다가 문제가 생겼어요. 그냥 불러도 분석은 돼요.', true);
+  }
+}
 // 사이트 안 재생이 막힌 영상: 새 탭에서 열고, 그 탭의 소리를 공유받는 방식으로 바꾼다
 $('btnOtherTab').addEventListener('click', () => {
   const id = S.yt.videoId;
@@ -325,13 +461,13 @@ io.onLevel = (l) => {
   $('tabBar').style.width = w(l.tab);
   const t = performance.now() / 1000;
   const midi = l.f0 > 0 ? hzToMidi(l.f0) : null;
-  let hit;
-  if (midi != null && S.yt.guide && S.src === 'yt') {
-    const vt = videoNow() - 0.08;
-    const g = S.yt.guide.find((n) => vt >= n.s && vt <= n.e);
-    if (g) { const d = ((((midi - g.midi) * 100 + 600) % 1200) + 1200) % 1200 - 600; hit = Math.abs(d) <= 50; }
+  // 원곡 막대가 있으면 내 소리를 "노래 시각"에 놓는다(마이크 조각 가운데 시각 - 지연)
+  let x = t;
+  if (S.live) {
+    const s0 = songAt((l.ctxTime ?? io.ctx.currentTime) - 0.02);
+    if (s0 != null) { x = s0 - lagSec(); if (S.rec) S.live.push(x, midi); }
   }
-  S.trail.push({ t, midi, hit });
+  S.trail.push({ t, x, midi });
   while (S.trail.length && S.trail[0].t < t - 6) S.trail.shift();
   if (S.rec && (S.src === 'yt' || S.src === 'tab')) {
     S.silentTab = l.tab < 0.00005 ? S.silentTab + 1 : 0;
@@ -346,15 +482,21 @@ function stageLoop() {
   const now = performance.now() / 1000;
   if (S.src === 'yt' && now - lastMap > 0.2) { lastMap = now; mapSample(); }
   const recent = S.trail.filter((p) => p.midi != null && p.t > now - 2.5).map((p) => p.midi);
-  const gNow = S.src === 'yt' ? videoNow() : 0;
-  let target = null;
-  const gNear = S.yt.guide && S.src === 'yt' ? S.yt.guide.filter((n) => n.e > gNow - 2 && n.s < gNow + 4).map((n) => n.midi) : [];
-  if (recent.length >= 5) {
-    target = median(recent);
-    if (gNear.length >= 2) S.guideShift = 12 * Math.round((target - median(gNear)) / 12);
-  } else if (gNear.length) target = median(gNear) + S.guideShift;
-  if (target != null) S.center += (Math.max(45, Math.min(84, target)) - S.center) * 0.06;
-  drawLive($('roll'), { now, trail: S.trail, guide: S.src === 'yt' ? S.yt.guide : null, guideNow: gNow, guideShift: S.guideShift, center: S.center });
+  if (S.live && io.ctx) {
+    const nowX = (songAt(io.ctx.currentTime) ?? 0) - lagSec();
+    if (S.rec) S.live.update(nowX);
+    // 원곡보다 옥타브 낮게(높게) 부르면 막대도 그 옥타브로 옮겨 그린다
+    const gNear = S.live.notes.filter((n) => n.e > nowX - 2 && n.s < nowX + 4).map((n) => n.midi);
+    if (recent.length >= 5 && gNear.length >= 2) S.guideShift = 12 * Math.round((median(recent) - median(gNear)) / 12);
+    let lo = S.gRange[0] + S.guideShift - 2.5, hi = S.gRange[1] + S.guideShift + 2.5;
+    if (hi - lo < 14) { const c = (lo + hi) / 2; lo = c - 7; hi = c + 7; }
+    S.lo += (lo - S.lo) * 0.15; S.hi += (hi - S.hi) * 0.15;
+    drawStage($('roll'), { now: nowX, trail: S.trail, notes: S.live.notes, shift: S.guideShift, lo: S.lo, hi: S.hi, combo: S.live.stats.combo });
+  } else {
+    if (recent.length >= 5) S.center += (Math.max(45, Math.min(84, median(recent))) - S.center) * 0.06;
+    drawStage($('roll'), { now, trail: S.trail, notes: null, shift: 0, lo: S.center - 10, hi: S.center + 10, combo: 0 });
+  }
+  renderLiveScores();
   const last = S.trail[S.trail.length - 1];
   if (last && last.midi != null && now - last.t < 0.2) {
     const c = Math.round((last.midi - Math.round(last.midi)) * 100);
@@ -395,6 +537,7 @@ async function finish() {
     const need = Math.min(S.file.mono.length, Math.max(0, Math.ceil((dur - off + 1) * rec.sr)));
     msg.ref = S.file.mono.slice(0, need); transfer.push(msg.ref.buffer);
     msg.refOffsetSec = off;
+    if (S.file.f0) msg.refF0 = S.file.f0.slice();
     // 다시 듣기용: 내 녹음과 같은 시간축의 노래
     const song = new Float32Array(rec.mic.length), sh = Math.round(off * rec.sr);
     for (let i = Math.max(0, sh); i < song.length && i - sh < S.file.mono.length; i++) song[i] = S.file.mono[i - sh];
@@ -460,7 +603,6 @@ async function afterAnalysis() {
         }
         await putMelody(S.yt.videoId, { f0, title: S.yt.title, at: Date.now() });
         S.yt.guide = guideNotes(f0);
-        $('legGuide').hidden = !S.yt.guide.length;
       }
     } catch (e) { console.warn('멜로디 저장 실패', e); }
   }
@@ -685,7 +827,7 @@ function renderPractice() {
   $('theory').innerHTML = THEORY.map((t, i) => `<details class="theory"><summary>${esc(t.t)}</summary><div class="why"><b>원리</b>${esc(t.why)}</div><div class="steps"><b>몸으로</b><ol>${t.body.map((x) => `<li>${esc(x)}</li>`).join('')}</ol></div><div class="check"><b>소리로 확인</b>${esc(t.check)}</div>${t.drill ? `<div class="acts"><button class="primary sm" data-t="${i}">${esc(DRILLS[t.drill].name)} 해 보기</button></div>` : ''}</details>`).join('');
   $('theory').querySelectorAll('[data-t]').forEach((b) => b.addEventListener('click', () => practice.open({ id: THEORY[+b.dataset.t].drill })));
 }
-$('repAgain').addEventListener('click', () => { stopAllSound(); S.trail = []; setRecUi(false); show('stage'); stageMsg(); });
+$('repAgain').addEventListener('click', () => { stopAllSound(); S.trail = []; resetLive(); setRecUi(false); show('stage'); stageMsg(); });
 $('repHome').addEventListener('click', () => show('home'));
 
 // ---------- 기록 ----------

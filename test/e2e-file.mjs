@@ -61,6 +61,9 @@ try {
   await page.screenshot({ path: path.join(shots, 'stage.png'), fullPage: true });
   const live = await page.evaluate(() => ({ trail: window.__app.S.trail.filter((p) => p.midi != null).length, name: document.getElementById('nowName').textContent, rec: window.__app.io.recSec }));
   check('부르는 동안 실시간 음높이가 그려짐', live.trail > 20, `점 ${live.trail}개, 녹음 ${live.rec.toFixed(1)}초, 표시 "${live.name}"`);
+  const lv = await page.evaluate(() => { const L = window.__app.S.live; return L ? { total: L.stats.total, judged: L.stats.judged, p: L.stats.perfect, g: L.stats.great, gd: L.stats.good, m: L.stats.miss, pitch: document.getElementById('lsPitch').textContent, count: document.getElementById('liveCount').textContent, status: document.getElementById('liveStatus').textContent } : null; });
+  check('첫 번째부터 원곡 막대가 있음(파일 멜로디 미리 뽑기)', lv && lv.total >= 20, lv ? `막대 ${lv.total}개` : '없음');
+  check('부르는 동안 판정과 점수가 올라감', lv && lv.judged >= 5 && /^\d+$/.test(lv.pitch) && lv.p + lv.g >= lv.m, lv ? `${lv.count} 퍼펙트 ${lv.p} 그레이트 ${lv.g} 굿 ${lv.gd} 미스 ${lv.m}, 음정 ${lv.pitch}, ${lv.status}` : '');
   await page.waitForSelector('#v-report:not([hidden])', { timeout: 90000 });
   await page.waitForTimeout(500);
   const rep = await page.evaluate(() => { const r = window.__app.S.rep; return { mode: r.mode, pitch: r.pitch, rhythm: r.rhythm, stability: r.stability, register: r.register, octaveShift: r.octaveShift, sung: r.sungSec, headline: document.getElementById('repHeadline').textContent, findings: [...document.querySelectorAll('.finding h4')].map((e) => e.textContent), sessions: window.__app.data.sessions.length }; });

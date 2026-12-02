@@ -3,7 +3,8 @@ import { HOP } from './dsp.js';
 
 // essentia: 이미 만들어진 Essentia 객체. 반환 함수: (signal, sr) → 10ms마다의 Hz(없으면 0)
 export function makeMelodyExtractor(essentia) {
-  return async function extractMelody(signal, sr) {
+  // opts.minDuration, opts.timeContinuity(ms): 빠르게 재생한 소리에서 짧아진 음을 놓치지 않으려고 줄여 쓴다
+  return async function extractMelody(signal, sr, opts = {}) {
     const hop = Math.round(sr * HOP);
     // 영상 볼륨이 작아도 같게 나오도록 크기를 맞춘다
     let peak = 0;
@@ -15,7 +16,7 @@ export function makeMelodyExtractor(essentia) {
       // 순서: binResolution, filterIterations, frameSize, guessUnvoiced, harmonicWeight, hopSize, magnitudeCompression,
       // magnitudeThreshold, maxFrequency, minDuration, minFrequency, numberHarmonics, peakDistributionThreshold,
       // peakFrameThreshold, pitchContinuity, referenceFrequency, sampleRate, timeContinuity, voiceVibrato, voicingTolerance
-      res = essentia.PredominantPitchMelodia(vec, 10, 3, 2048, false, 0.8, hop, 1, 40, 1200, 100, 100, 20, 0.9, 0.9, 27.5625, 55, sr, 100, false, 1.4);
+      res = essentia.PredominantPitchMelodia(vec, 10, 3, 2048, false, 0.8, hop, 1, 40, 1200, opts.minDuration ?? 100, 100, 20, 0.9, 0.9, 27.5625, 55, sr, opts.timeContinuity ?? 100, false, 1.4);
       const pitch = essentia.vectorToArray(res.pitch);
       return new Float32Array(pitch);
     } finally {

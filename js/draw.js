@@ -58,44 +58,6 @@ function grid(g, w, h, lo, hi, left = 34) {
   return y;
 }
 
-// 부르는 동안. st: { now, trail:[{t, midi, hit}], guide:[{s,e,midi}]|null, guideNow, center }
-export function drawLive(canvas, st) {
-  const { g, w, h } = fit(canvas);
-  const span = 20, lo = st.center - span / 2, hi = st.center + span / 2;
-  const y = grid(g, w, h, lo, hi);
-  const pps = (w - 34) / 8, nowX = 34 + (w - 34) * 0.38;
-  // 저장된 멜로디(노래방 음정 막대)
-  if (st.guide) {
-    const noteH = Math.max(6, (h / span) * 0.7);
-    for (const n of st.guide) {
-      const x1 = nowX + (n.s - st.guideNow) * pps, x2 = nowX + (n.e - st.guideNow) * pps;
-      if (x2 < 34 || x1 > w) continue;
-      const m = n.midi + st.guideShift;
-      g.fillStyle = x2 < nowX ? 'rgba(95,212,196,0.28)' : 'rgba(95,212,196,0.6)';
-      roundRect(g, Math.max(34, x1), y(m) - noteH / 2, Math.max(3, x2 - Math.max(34, x1)), noteH, 4);
-      g.fill();
-    }
-  }
-  // 지금 선
-  g.strokeStyle = 'rgba(255,255,255,0.35)'; g.lineWidth = 1;
-  g.beginPath(); g.moveTo(nowX + 0.5, 0); g.lineTo(nowX + 0.5, h); g.stroke();
-  // 내 목소리
-  g.lineWidth = 3; g.lineCap = 'round'; g.lineJoin = 'round';
-  let prev = null;
-  for (const p of st.trail) {
-    const x = nowX + (p.t - st.now) * pps;
-    if (x < 30) { prev = null; continue; }
-    if (p.midi == null) { prev = null; continue; }
-    const yy = y(p.midi);
-    if (prev && p.t - prev.t < 0.12 && Math.abs(p.midi - prev.midi) < 3) {
-      g.strokeStyle = p.hit === false ? C.off : p.hit === true ? C.ref : C.voice;
-      g.beginPath(); g.moveTo(prev.x, prev.y); g.lineTo(x, yy); g.stroke();
-    }
-    prev = { x, y: yy, t: p.t, midi: p.midi };
-  }
-  if (prev && st.now - prev.t < 0.15) { g.fillStyle = C.voice; g.beginPath(); g.arc(prev.x, prev.y, 6, 0, Math.PI * 2); g.fill(); }
-}
-
 function roundRect(g, x, y, w, h, r) {
   r = Math.min(r, w / 2, h / 2);
   g.beginPath(); g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r); g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath();
@@ -259,4 +221,56 @@ export function drawDrill(canvas, st) {
     prev = { x: xx, y: yy, t: p.t, midi: p.midi };
   }
   if (prev && st.now - prev.t < 0.2) { g.fillStyle = C.voice; g.beginPath(); g.arc(prev.x, prev.y, 6, 0, Math.PI * 2); g.fill(); }
+}
+
+// 부르는 동안(퍼펙트 음정처럼): 원곡 막대가 오른쪽에서 다가오고, 지금 선에 닿을 때 부르면 된다.
+// st: { now, trail:[{x: 시각, midi}], notes:[{s,e,midi,grade,at}]|null, shift, lo, hi, combo }
+export function drawStage(canvas, st) {
+  const { g, w, h } = fit(canvas);
+  const y = grid(g, w, h, st.lo, st.hi);
+  const left = 34, before = 3, after = 4.5, pps = (w - left) / (before + after);
+  const nowX = left + before * pps;
+  const x = (t) => nowX + (t - st.now) * pps;
+  const noteH = Math.max(7, (h / (st.hi - st.lo)) * 0.7);
+  if (st.notes) {
+    for (const n of st.notes) {
+      const x1 = x(n.s), x2 = x(n.e);
+      if (x2 < left || x1 > w) continue;
+      const m = n.midi + st.shift, bx = Math.max(left, x1), bw = Math.max(3, x2 - bx);
+      const judged = n.grade && n.grade !== 'skip';
+      g.fillStyle = judged ? gradeFill(n.grade, 0.85) : n.s <= st.now ? 'rgba(220,226,240,0.55)' : 'rgba(170,176,196,0.42)';
+      roundRect(g, bx, y(m) - noteH / 2, bw, noteH, 3); g.fill();
+      if (!judged) { g.strokeStyle = 'rgba(230,234,245,0.35)'; g.lineWidth = 1; g.stroke(); }
+    }
+  }
+  // 지금 선과 위쪽 점
+  g.strokeStyle = 'rgba(255,255,255,0.75)'; g.lineWidth = 1.5;
+  g.beginPath(); g.moveTo(nowX, 6); g.lineTo(nowX, h); g.stroke();
+  g.fillStyle = '#fff'; g.beginPath(); g.arc(nowX, 6, 4, 0, Math.PI * 2); g.fill();
+  // 내 목소리 선
+  g.strokeStyle = C.voice; g.lineWidth = 3; g.lineCap = 'round'; g.lineJoin = 'round';
+  let prev = null;
+  for (const p of st.trail) {
+    const xx = x(p.x);
+    if (xx < left || p.midi == null) { prev = null; continue; }
+    const yy = y(p.midi);
+    if (prev && p.x - prev.t < 0.15 && Math.abs(p.midi - prev.midi) < 3) { g.beginPath(); g.moveTo(prev.x, prev.y); g.lineTo(xx, yy); g.stroke(); }
+    prev = { x: xx, y: yy, t: p.x, midi: p.midi };
+  }
+  if (prev && st.now - prev.t < 0.25) { g.fillStyle = C.voice; g.beginPath(); g.arc(prev.x, prev.y, 6, 0, Math.PI * 2); g.fill(); }
+  // 판정 글자
+  if (st.notes) {
+    g.textAlign = 'center'; g.textBaseline = 'bottom';
+    for (const n of st.notes) {
+      if (!n.grade || n.grade === 'skip' || n.at == null) continue;
+      const age = st.now - n.at;
+      if (age < 0 || age > 0.9) continue;
+      g.globalAlpha = 1 - age / 0.9;
+      g.font = `800 ${n.grade === 'perfect' ? 18 : 15}px Pretendard, sans-serif`;
+      g.fillStyle = GRADE[n.grade].color;
+      g.fillText(GRADE[n.grade].ko, Math.max(left + 30, Math.min(w - 30, x(n.e))), y(n.midi + st.shift) - noteH / 2 - 4 - age * 18);
+    }
+    g.globalAlpha = 1; g.textAlign = 'left';
+  }
+  if (st.combo >= 3) { g.font = '800 20px Pretendard, sans-serif'; g.fillStyle = C.voice; g.textBaseline = 'top'; g.fillText(`${st.combo} 콤보`, left + 10, 10); }
 }

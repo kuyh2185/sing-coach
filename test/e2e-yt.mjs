@@ -44,6 +44,18 @@ try {
     const err = await page.evaluate(() => window.__app.S.yt.error);
     if (err) { console.log(id, '→ 삽입 불가(' + err + '), 다음 후보'); continue; }
     if (process.env.VOL) await page.evaluate((v) => window.__app.S.yt.player.setVolume(Number(v)), process.env.VOL);
+    // 멜로디 미리 받기(2배속): 앞 PRE초만
+    const preSec = Number(process.env.PRE || 0);
+    if (preSec) {
+      await page.evaluate((s) => { window.__app.S.hooks.prefetchLimit = s; }, preSec);
+      const t0p = Date.now();
+      await page.click('#btnPrefetch');
+      await page.waitForFunction(() => (window.__app.S.yt.guide || []).length > 0 || /못했|들어오지|문제/.test(document.getElementById('stageMsg').textContent), null, { timeout: (preSec / 2 + 60) * 1000 });
+      const pre = await page.evaluate(() => ({ n: (window.__app.S.yt.guide || []).length, msg: document.getElementById('stageMsg').textContent, total: window.__app.S.live ? window.__app.S.live.stats.total : 0 }));
+      console.log('미리 받기', Date.now() - t0p, 'ms', JSON.stringify(pre));
+      await page.evaluate(() => { window.__preGuide = (window.__app.S.yt.guide || []).map((n) => ({ ...n })); });
+      await page.screenshot({ path: path.join(root, 'test/fixtures/yt-prefetch.png') });
+    }
     await page.click('#btnStart');
     await page.waitForTimeout(4000);
     const st = await page.evaluate(() => ({ rec: window.__app.S.rec, tab: window.__app.io.tabOn, msg: document.getElementById('stageMsg').textContent, title: window.__app.S.yt.title, state: window.__app.S.yt.player.getPlayerState(), vt: window.__app.S.yt.player.getCurrentTime() }));
@@ -67,6 +79,30 @@ try {
       return { mode: r.mode, refFailed: r.refFailed, refVoicedSec: r.refVoicedSec, dur: r.durationSec, nNotes: notes.length, meanOffGrid: off.reduce((a, b) => a + b, 0) / (off.length || 1), hist: hist.map((v, i) => names[i] + ':' + v.toFixed(1)).join(' '), first: notes.slice(0, 40).map((n) => `${n.s}s ${names[((Math.round(n.m) % 12) + 12) % 12]}${Math.floor(Math.round(n.m) / 12) - 1}(${n.d})`).join(', '), caveats: [...document.querySelectorAll('#caveats li')].map((e) => e.textContent), guide: (window.__app.S.yt.guide || []).length };
     });
     console.log('분석 시간', Date.now() - t0, 'ms');
+    if (preSec) {
+      // 2배속으로 받은 막대와 1배속(실제로 부른 동안 들은 소리)에서 뽑은 막대가 얼마나 겹치는지
+      const cmp = await page.evaluate((lim) => {
+        const A = window.__preGuide.filter((n) => n.e < lim - 1), B = window.__app.S.yt.guide || [];
+        const at = (sh) => {
+          let tot = 0, agree = 0, same = 0;
+          for (const a of A) {
+            const len = a.e - a.s; tot += len;
+            for (const b of B) {
+              const ov = Math.min(a.e + sh, b.e) - Math.max(a.s + sh, b.s);
+              if (ov <= 0) continue;
+              const d = ((((a.midi - b.midi) % 12) + 18) % 12) - 6;
+              if (Math.abs(d) < 0.5) { agree += ov; if (Math.abs(a.midi - b.midi) < 0.5) same += ov; }
+            }
+          }
+          return { sh, agree: +(agree / tot).toFixed(2), sameOct: +(same / tot).toFixed(2) };
+        };
+        const scan = [];
+        for (let sh = -0.5; sh <= 0.51; sh += 0.05) scan.push(at(+sh.toFixed(2)));
+        scan.sort((x, y) => y.agree - x.agree);
+        return { pre: A.length, after: B.length, at0: at(0), best: scan.slice(0, 3) };
+      }, Math.min(preSec, secs));
+      console.log('2배속 막대 vs 1배속 막대', JSON.stringify(cmp));
+    }
     console.log(JSON.stringify(out, null, 1));
     await page.screenshot({ path: path.join(root, 'test/fixtures/yt-report.png'), fullPage: true });
     break;

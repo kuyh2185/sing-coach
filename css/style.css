@@ -89,10 +89,27 @@ input[type='file'] { width: 100%; padding: 12px; border: 1px dashed var(--line);
 .chip.rec { background: rgba(255, 107, 107, 0.16); color: #ff9c9c; }
 
 .rollwrap { position: relative; }
-#roll { display: block; width: 100%; height: clamp(200px, 30vh, 300px); }
-.nowNote { position: absolute; top: 12px; right: 14px; text-align: right; pointer-events: none; }
-.nowNote b { display: block; font-size: 26px; line-height: 1.1; letter-spacing: -0.02em; }
-.nowNote span { font-size: 14px; color: var(--muted); font-variant-numeric: tabular-nums; }
+#roll { display: block; width: 100%; height: clamp(220px, 32vh, 320px); }
+/* 부르는 화면: 점수 칸 → 원곡 기준 음정 그림 → 판정 수 */
+.stagecard { background: linear-gradient(180deg, #171a24, var(--surface)); }
+.livescores { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; padding: 14px 14px 0; }
+.ls { display: flex; align-items: baseline; gap: 6px; padding: 10px 14px; border-radius: 12px; background: var(--bg); border: 1px solid var(--line); min-width: 0; }
+.ls span { flex: 1; font-size: 14px; font-weight: 700; color: var(--muted); }
+.ls b { font-size: 24px; line-height: 1.1; font-variant-numeric: tabular-nums; letter-spacing: -0.02em; }
+.ls small { font-size: 12px; color: var(--muted); }
+.ls.total b { color: var(--ref); }
+.chart { margin: 12px 14px 14px; border: 1px solid var(--line); border-radius: 14px; overflow: hidden; background: var(--bg); }
+.charthead { display: flex; align-items: baseline; gap: 12px; padding: 12px 14px 4px; }
+.charthead > b { font-size: 15px; }
+.livestatus { margin-left: auto; font-size: 14px; color: var(--muted); font-weight: 600; }
+.nowNote { display: flex; align-items: baseline; gap: 6px; min-width: 9.5em; justify-content: flex-end; }
+.nowNote b { font-size: 18px; letter-spacing: -0.02em; }
+.nowNote span { font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.chartfoot { display: flex; align-items: center; gap: 16px; padding: 8px 14px 10px; font-size: 13px; color: var(--muted); }
+.chartfoot i { display: inline-block; vertical-align: middle; margin-right: 6px; }
+.chartfoot i.sq { width: 16px; height: 9px; border-radius: 2px; background: rgba(170, 176, 196, 0.6); }
+.chartfoot i.ln { width: 16px; height: 3px; border-radius: 2px; background: var(--voice); }
+#liveCount { font-variant-numeric: tabular-nums; font-weight: 600; }
 .legend { position: absolute; left: 44px; top: 10px; display: flex; gap: 14px; font-size: 13px; color: var(--muted); pointer-events: none; }
 .legend.static { position: static; flex-wrap: wrap; gap: 6px 14px; }
 .legend i, .regleg i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; }
@@ -239,6 +256,11 @@ details.theory[open] summary { margin-bottom: 4px; }
   .time { grid-column: 1 / -1; }
   .preprow { grid-template-columns: 1fr; }
   .judge { grid-template-columns: repeat(3, 1fr); }
+  .livescores { gap: 6px; padding: 10px 10px 0; }
+  .ls { flex-direction: column; gap: 0; padding: 8px 10px; }
+  .chart { margin: 10px; }
+  .nowNote { min-width: 0; }
+  .nowNote span { display: none; }
   .drillpick { grid-template-columns: repeat(2, 1fr); }
   .worstrow { flex-wrap: wrap; }
   #replayCanvas { height: 240px; }
