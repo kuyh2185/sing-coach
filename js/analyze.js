@@ -102,6 +102,131 @@ function corr(a, b) {
   return da && db ? n / Math.sqrt(da * db) : 0;
 }
 
+// 같은 높이(반음)끼리 묶어 음마다 얼마나 맞았는지. 약한 음을 콕 집어 말하려고 쓴다.
+// items: [{m: 반음 번호, dev: 센트, w: 길이, s, e: 내 녹음 시각(초)}]
+function noteStats(items, scoreOf, devTol = 25) {
+  const groups = new Map();
+  for (const it of items) { if (!groups.has(it.m)) groups.set(it.m, []); groups.get(it.m).push(it); }
+  const byNote = [];
+  for (const [m, g] of groups) {
+    const w = g.map((x) => x.w);
+    const gs = g.filter((x) => Math.abs(x.dev) <= 100);
+    byNote.push({
+      midi: m, n: g.length, w: w.reduce((a, b) => a + b, 0),
+      meanDev: gs.length ? wmean(gs.map((x) => x.dev), gs.map((x) => x.w)) : 0,
+      score: Math.round(100 * wmean(g.map((x) => scoreOf(x.dev)), w)),
+      worst: g.slice().sort((a, b) => Math.abs(b.dev) - Math.abs(a.dev)).slice(0, 3).map((x) => ({ s: x.s, e: x.e, dev: x.dev })),
+    });
+  }
+  byNote.sort((a, b) => a.midi - b.midi);
+  const bad = (b) => (100 - b.score) * Math.sqrt(b.w);
+  const weakNotes = byNote.filter((b) => b.n >= 2 && (b.score < 70 || Math.abs(b.meanDev) >= devTol)).sort((a, b) => bad(b) - bad(a)).slice(0, 4);
+  return { byNote, weakNotes };
+}
+
+export const GRADES = ['perfect', 'great', 'good', 'miss'];
+// 판정 모음: 개수, 가장 길게 이어진 콤보, 퍼펙트 비율
+function judgeSummary(list) {
+  const out = { perfect: 0, great: 0, good: 0, miss: 0, total: 0, maxCombo: 0 };
+  let combo = 0;
+  for (const x of list) {
+    if (!x.grade) continue;
+    out[x.grade]++; out.total++;
+    if (x.grade === 'miss') combo = 0; else { combo++; if (combo > out.maxCombo) out.maxCombo = combo; }
+  }
+  out.rate = out.total ? (out.perfect + 0.8 * out.great + 0.5 * out.good) / out.total : 0;
+  return out.total >= 5 ? out : null;
+}
+
+// ---------- 호흡 ----------
+// 쉬지 않고 이어 부른 덩어리(프레이즈)를 찾고, 끝이 무너지는지·멜로디 중간에서 숨을 쉬는지 본다.
+function breathStats({ track, uMidi, userNotes, refNotes, rMidi, S, mode }) {
+  const n = uMidi.length;
+  const db = new Float32Array(n);
+  for (let i = 0; i < n; i++) db[i] = 20 * Math.log10(track.rms[i] + 1e-9);
+  const phrases = [];
+  let ps = -1, last = -1;
+  for (let i = 0; i < n; i++) {
+    if (Number.isNaN(uMidi[i])) continue;
+    if (ps < 0) ps = i;
+    else if (i - last >= 25) { phrases.push({ s: ps, e: last + 1 }); ps = i; }
+    last = i;
+  }
+  if (ps >= 0) phrases.push({ s: ps, e: last + 1 });
+  const ph = phrases.filter((x) => x.e - x.s >= 60);
+  if (ph.length < 3) return null;
+  const lens = ph.map((x) => (x.e - x.s) * HOP);
+  const out = { phrases: ph.length, longestSec: Math.max(...lens), medianSec: median(lens), weakEnds: [], longPhrases: 0 };
+
+  // 긴 프레이즈의 끝: 마지막 0.4초가 앞부분보다 많이 작아지고 숨소리가 섞이거나, 마지막 음이 처지면 "숨이 모자라 무너진 끝"
+  for (const p of ph) {
+    if (p.e - p.s < 250) continue;
+    out.longPhrases++;
+    const body = [], tail = [], cb = [], ct = [];
+    const cut = p.s + Math.floor((p.e - p.s) * 0.7);
+    for (let i = p.s; i < p.e; i++) {
+      if (Number.isNaN(uMidi[i])) continue;
+      if (i < cut) { body.push(db[i]); cb.push(track.conf[i]); } else if (i >= p.e - 40) { tail.push(db[i]); ct.push(track.conf[i]); }
+    }
+    if (body.length < 30 || tail.length < 10) continue;
+    const drop = median(body) - median(tail), confDrop = mean(cb) - mean(ct);
+    const lastNote = userNotes.filter((u) => u.e <= p.e + 2 && u.e > p.s).pop();
+    const droop = !!(lastNote && lastNote.droop);
+    if (droop || (drop > 9 && confDrop > 0.1)) out.weakEnds.push({ s: p.s * HOP, e: p.e * HOP, droop, dropDb: drop });
+  }
+  out.weakEndRate = out.longPhrases >= 3 ? out.weakEnds.length / out.longPhrases : null;
+
+  // 프레이즈 앞쪽과 뒤쪽의 음정 차이: 뒤로 갈수록 낮아지면 숨이 빠지면서 처지는 것
+  const early = [], late = [];
+  const inPhrase = (t) => ph.find((p) => t >= p.s && t < p.e);
+  const place = (t, dev, w) => {
+    const p = inPhrase(t);
+    if (!p || p.e - p.s < 200 || Math.abs(dev) > 100) return;
+    ((t - p.s) / (p.e - p.s) < 0.6 ? early : late).push({ dev, w });
+  };
+  if (mode === 'ref') { for (const x of refNotes) if (x.status && x.status !== 'missed') place(Math.round((x.s + x.e) / 2) + S, x.dev, x.e - x.s); }
+  else for (const x of userNotes) if (x.gridDev != null) place(Math.round((x.s + x.e) / 2), x.gridDev, x.e - x.s);
+  if (early.length >= 6 && late.length >= 6) out.lateDrop = wmean(late.map((x) => x.dev), late.map((x) => x.w)) - wmean(early.map((x) => x.dev), early.map((x) => x.w));
+
+  // 긴 음에서 소리 크기가 출렁이는 정도(dB, 크레셴도처럼 고르게 바뀌는 건 빼고)
+  const lw = [];
+  for (const u of userNotes) {
+    if (u.e - u.s < 60) continue;
+    const xs = [], ys = [];
+    for (let i = u.s + 8; i < u.e - 8; i++) if (!Number.isNaN(uMidi[i])) { xs.push(i); ys.push(db[i]); }
+    if (ys.length < 30) continue;
+    const mx = mean(xs), my = mean(ys);
+    let sxy = 0, sxx = 0;
+    for (let i = 0; i < xs.length; i++) { sxy += (xs[i] - mx) * (ys[i] - my); sxx += (xs[i] - mx) ** 2; }
+    const sl = sxx ? sxy / sxx : 0;
+    lw.push(stdev(ys.map((y, i) => y - my - sl * (xs[i] - mx))));
+  }
+  out.loudWobble = lw.length >= 3 ? median(lw) : null;
+
+  if (mode === 'ref') {
+    // 원곡은 이어지는데 내가 끊고 숨을 쉰 곳
+    out.midBreaths = [];
+    for (let k = 1; k < phrases.length; k++) {
+      const gs = phrases[k - 1].e, ge = phrases[k].s;
+      if (ge - gs < 20 || ge - gs > 120) continue;
+      let v = 0, t = 0;
+      for (let i = gs; i < ge; i++) { const j = i - S; if (j < 0 || j >= n) continue; t++; if (!Number.isNaN(rMidi[j])) v++; }
+      if (t && v / t >= 0.8) out.midBreaths.push({ t: gs * HOP, len: (ge - gs) * HOP });
+    }
+    // 긴 음을 끝까지 못 채우고 먼저 끊은 곳
+    out.cutShort = [];
+    let longSung = 0;
+    for (const x of refNotes) {
+      if (x.e - x.s < 60 || !x.status || x.status === 'missed') continue;
+      longSung++;
+      if (x.lastV >= 0 && x.e + S - x.lastV > 25) out.cutShort.push({ s: (x.s + S) * HOP, e: (x.e + S) * HOP, midi: x.target, shortSec: (x.e + S - x.lastV) * HOP });
+    }
+    out.longRef = longSung;
+    out.cutRate = longSung >= 4 ? out.cutShort.length / longSung : null;
+  }
+  return out;
+}
+
 // ---------- 본 분석 ----------
 // inp: { mic, sr, ref?, refF0?, refOffsetSec?, latencyMs?, registerModel?, extractMelody?, progress? }
 export async function analyzeSession(inp) {
@@ -205,17 +330,21 @@ export async function analyzeSession(inp) {
       const len = nt.e - nt.s;
       const trim = Math.min(3, Math.floor(len * 0.15));
       const a = nt.s + S + trim, b = nt.e + S - trim;
-      const devs = [];
-      let tot = 0;
+      const devs = [], raw = [];
+      let tot = 0, lastV = -1;
       for (let i = a; i < b; i++) {
         if (i < 0 || i >= n) continue;
         tot++;
-        if (!Number.isNaN(uMidi[i])) { devs.push(foldCents((uMidi[i] - nt.midi) * 100)); octs.push(Math.round((uMidi[i] - nt.midi) / 12)); }
+        if (!Number.isNaN(uMidi[i])) { devs.push(foldCents((uMidi[i] - nt.midi) * 100)); octs.push(Math.round((uMidi[i] - nt.midi) / 12)); raw.push(uMidi[i]); lastV = i; }
       }
       nt.cov = tot ? devs.length / tot : 0;
+      nt.lastV = lastV;
       nt.gapBefore = k ? nt.s - refNotes[k - 1].e : 999;
       if (nt.cov < 0.35) { nt.status = 'missed'; continue; }
       nt.dev = median(devs);
+      // 이 음을 내가 실제로 낸 옥타브로 옮긴 목표음. 원곡 추출이 옥타브를 잘못 잡아도 이름이 엉뚱해지지 않는다.
+      nt.sungMidi = median(raw);
+      nt.target = nt.midi + 12 * Math.round((nt.sungMidi - nt.midi) / 12);
       const ad = Math.abs(nt.dev);
       nt.status = ad <= 35 ? 'ok' : ad <= 70 ? 'near' : 'off';
       // 박자: 이 음에 해당하는 내 음의 시작을 찾는다
@@ -227,6 +356,19 @@ export async function analyzeSession(inp) {
       if (bu >= 0) nt.onsetRaw = (onsets[bu] - nt.s - L0) * MS;
     }
     rep.octaveShift = octs.length ? median(octs) : 0;
+    for (const nt of refNotes) if (nt.target == null) nt.target = nt.midi + 12 * rep.octaveShift;
+    // 내가 부르던 동안(앞뒤 1.5초 안에 내 목소리가 있던 곳)의 음만 판정 대상. 전주·간주는 뺀다.
+    const near = new Uint8Array(n);
+    {
+      let lastOn = -1e9;
+      for (let i = 0; i < n; i++) { if (!Number.isNaN(uMidi[i])) lastOn = i; if (i - lastOn <= 150) near[i] = 1; }
+      lastOn = 1e9;
+      for (let i = n - 1; i >= 0; i--) { if (!Number.isNaN(uMidi[i])) lastOn = i; if (lastOn - i <= 150) near[i] = 1; }
+    }
+    for (const nt of refNotes) {
+      const m = Math.round((nt.s + nt.e) / 2) + S;
+      nt.inSong = nt.status !== 'missed' || (m >= 0 && m < n && near[m] === 1);
+    }
   }
 
   // ----- 구간 -----
@@ -250,18 +392,22 @@ export async function analyzeSession(inp) {
       sharpRate: wmean(sung.map((x) => (x.dev > 35 ? 1 : 0)), w),
       notes: sung.length, missed: refNotes.length - sung.length,
     };
-    // 음역별(내가 낸 높이 기준 아래·가운데·위)
+    // 음역별(내가 낸 옥타브 기준의 목표음으로 아래·가운데·위)
+    const heights = sung.map((x) => x.target);
     if (sung.length >= 12) {
-      const heights = sung.map((x) => x.midi + 12 * (rep.octaveShift || 0));
       const t1 = percentile(heights, 1 / 3), t2 = percentile(heights, 2 / 3);
       const band = (lo, hi) => {
-        const g = sung.filter((x, i) => heights[i] >= lo && heights[i] < hi);
+        const g = sung.filter((x) => x.target >= lo && x.target < hi);
         const gw = g.map((x) => x.e - x.s);
         const gs = g.filter((x) => Math.abs(x.dev) <= 100);
-        return g.length ? { notes: g.length, score: Math.round(100 * wmean(g.map((x) => scoreOf(x.dev)), gw)), meanDev: gs.length ? wmean(gs.map((x) => x.dev), gs.map((x) => x.e - x.s)) : 0, from: Math.min(...g.map((x, i) => x.midi)) + 12 * (rep.octaveShift || 0), to: Math.max(...g.map((x) => x.midi)) + 12 * (rep.octaveShift || 0) } : null;
+        if (!g.length) return null;
+        const hs = g.map((x) => x.target);
+        return { notes: g.length, score: Math.round(100 * wmean(g.map((x) => scoreOf(x.dev)), gw)), meanDev: gs.length ? wmean(gs.map((x) => x.dev), gs.map((x) => x.e - x.s)) : 0, from: Math.round(percentile(hs, 0.1)), to: Math.round(percentile(hs, 0.9)) };
       };
-      p.bands = { low: band(-Infinity, t1), mid: band(t1, t2), high: band(t2, Infinity) };
+      p.bands = { low: band(-Infinity, t1), mid: band(t1, t2), high: band(t2, Infinity), cutHigh: Math.round(t2), cutLow: Math.round(t1) };
     }
+    if (heights.length >= 4) p.songRange = { low: Math.round(percentile(heights, 0.05)), high: Math.round(percentile(heights, 0.95)) };
+    Object.assign(p, noteStats(sung.map((x) => ({ m: Math.round(x.target), dev: x.dev, w: x.e - x.s, s: (x.s + S) * HOP, e: (x.e + S) * HOP })), scoreOf));
     rep.pitch = p;
 
     // ----- 점수: 박자 -----
@@ -284,6 +430,17 @@ export async function analyzeSession(inp) {
         n: on.length,
       };
     } else rep.rhythm = null;
+
+    // ----- 음마다 판정(퍼펙트·그레이트·굿·미스) -----
+    for (const nt of refNotes) {
+      if (!nt.inSong) { nt.grade = null; continue; }
+      if (nt.status === 'missed') { nt.grade = 'miss'; continue; }
+      const ad = Math.abs(nt.dev);
+      let gi = ad <= 20 && nt.cov >= 0.6 ? 0 : ad <= 35 ? 1 : ad <= 60 ? 2 : 3;
+      if (gi < 3 && nt.onsetDev != null && Math.abs(nt.onsetDev) > 150) gi = Math.min(2, gi + 1); // 많이 늦거나 빠르면 한 단계 내림
+      nt.grade = GRADES[gi];
+    }
+    rep.judge = judgeSummary(refNotes);
   } else {
     // ----- 원곡 없이: 내 음들이 반음 눈금에 얼마나 잘 앉는지 -----
     const ns = userNotes.filter((x) => x.e - x.s >= 12);
@@ -324,6 +481,12 @@ export async function analyzeSession(inp) {
         if (offs.length >= 3) drift = offs[offs.length - 1] - offs[0];
       }
       rep.pitch = { free: true, score: Math.round(100 * ramp(absDev, 9, 30)), absDev, tuning: c0, drift, key: `${KEY_KO[bk.k]} ${bk.minor ? '단조' : '장조'}`, keyConf: bk.r, notes: ns.length };
+      const freeScore = (d) => { const a = Math.abs(d); return a <= 10 ? 1 : a <= 30 ? 1 - (a - 10) / 20 : 0; };
+      Object.assign(rep.pitch, noteStats(ns.map((x) => ({ m: Math.round(x.midi - c0 / 100), dev: x.gridDev, w: x.e - x.s, s: x.s * HOP, e: x.e * HOP })), freeScore, 18));
+      const hs = ns.map((x) => Math.round(x.midi - c0 / 100));
+      rep.pitch.songRange = { low: Math.round(percentile(hs, 0.05)), high: Math.round(percentile(hs, 0.95)) };
+      for (const x of ns) { const a = Math.abs(x.gridDev); x.grade = a <= 10 ? 'perfect' : a <= 18 ? 'great' : a <= 30 ? 'good' : 'miss'; }
+      rep.judge = judgeSummary(userNotes);
     } else rep.pitch = null;
     rep.rhythm = null;
   }
@@ -346,6 +509,7 @@ export async function analyzeSession(inp) {
   } else rep.stability = null;
   const starts = userNotes.filter((x) => x.afterGap && x.e - x.s >= 15);
   rep.scoopRate = starts.length >= 6 ? starts.filter((x) => x.scoop).length / starts.length : null;
+  rep.breath = breathStats({ track, uMidi, userNotes, refNotes, rMidi, S, mode: rep.mode });
 
   // ----- 진성·가성 요약 -----
   const rn = userNotes.filter((x) => x.chest != null);
@@ -413,8 +577,8 @@ export async function analyzeSession(inp) {
 
   rep.shiftSec = S * HOP; // 원곡 시각 → 내 녹음 시각으로 옮길 때 더하는 값
   rep.drawShiftSec = (calibrated ? L0 : S) * HOP; // 그림에서 원곡 막대를 옮기는 값(지연을 맞췄으면 늦게 부른 것이 그대로 보이게)
-  rep.userNotes = userNotes.map((x) => ({ s: x.s * HOP, e: x.e * HOP, midi: x.midi, chest: x.chest ?? null, vib: !!x.vib, droop: !!x.droop, scoop: !!x.scoop, wobble: x.wobble ?? null }));
-  rep.refNotes = refNotes ? refNotes.map((x) => ({ s: x.s * HOP, e: x.e * HOP, midi: x.midi, status: rep.mode === 'ref' ? x.status : null, dev: x.dev ?? null, onsetDev: x.onsetDev ?? null })) : null;
+  rep.userNotes = userNotes.map((x) => ({ s: x.s * HOP, e: x.e * HOP, midi: x.midi, chest: x.chest ?? null, vib: !!x.vib, droop: !!x.droop, scoop: !!x.scoop, wobble: x.wobble ?? null, grade: x.grade ?? null, gridDev: x.gridDev ?? null }));
+  rep.refNotes = refNotes ? refNotes.map((x) => ({ s: x.s * HOP, e: x.e * HOP, midi: x.midi, target: rep.mode === 'ref' ? x.target : x.midi, status: rep.mode === 'ref' ? x.status : null, grade: rep.mode === 'ref' ? x.grade ?? null : null, dev: x.dev ?? null, onsetDev: x.onsetDev ?? null })) : null;
   let sungSec = 0;
   for (const x of userNotes) sungSec += (x.e - x.s) * HOP;
   rep.sungSec = sungSec;

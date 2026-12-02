@@ -68,6 +68,11 @@ const avg = (a) => a.reduce((s, x) => s + x.okRate, 0) / a.length;
 check('틀리게 부른 가운데 구간 점수가 더 낮음', mids.length && avg(mids) < avg(others) - 0.08, `가운데 ${avg(mids).toFixed(2)} 나머지 ${avg(others).toFixed(2)}`);
 check('진성·가성이 둘 다 나옴', rep.register && rep.register.chest > 0.3 && rep.register.falsetto > 0.05, rep.register ? `진성 ${(100 * rep.register.chest).toFixed(0)}% 중간 ${(100 * rep.register.mix).toFixed(0)}% 가성 ${(100 * rep.register.falsetto).toFixed(0)}%` : '없음');
 check('가성으로 넘어가는 높이가 라3(57) 근처', rep.register && Math.abs(rep.register.flipMidi - 57) <= 2, 'flip ' + rep.register?.flipMidi);
+check('퍼펙트 판정이 나옴(퍼펙트가 가장 많음)', rep.judge && rep.judge.perfect > rep.judge.miss && rep.judge.total >= 60, rep.judge ? `퍼펙트 ${rep.judge.perfect} 그레이트 ${rep.judge.great} 굿 ${rep.judge.good} 미스 ${rep.judge.miss} 콤보 ${rep.judge.maxCombo}` : '없음');
+check('부른 음역이 내가 낸 옥타브로 나옴(45~60)', rep.pitch.songRange && rep.pitch.songRange.low >= 44 && rep.pitch.songRange.high <= 61, JSON.stringify(rep.pitch.songRange));
+check('불안한 음은 낮게 부른 높은 음(54 이상)에서만, 음역 밖 음 없음', rep.pitch.weakNotes.length >= 1 && rep.pitch.weakNotes.every((w) => w.midi >= 54 && w.midi <= rep.pitch.songRange.high + 1 && w.meanDev < -15), rep.pitch.weakNotes.map((w) => `${w.midi}:${Math.round(w.meanDev)}c`).join(' '));
+check('높은 음대 범위가 노래 음역 안', rep.pitch.bands.high.to <= rep.pitch.songRange.high + 1, `위 ${rep.pitch.bands.high.from}~${rep.pitch.bands.high.to}`);
+check('호흡 값이 나옴', rep.breath && rep.breath.phrases >= 5 && rep.breath.longestSec > 2, rep.breath ? `덩어리 ${rep.breath.phrases}개 최장 ${rep.breath.longestSec.toFixed(1)}초` : '');
 check('안정성 값이 나옴', rep.stability != null, rep.stability ? `점수 ${rep.stability.score} 비브라토 ${(100 * rep.stability.vibRate).toFixed(0)}% ${rep.stability.vibHz?.toFixed(1)}Hz` : '');
 
 // ---- 3. 기기 지연을 모를 때(보정 안 함) ----
@@ -105,6 +110,27 @@ check('안정성 값이 나옴', rep.stability != null, rep.stability ? `점수 
   let voiced = 0;
   for (const f of tr.f0) if (f > 0) voiced++;
   check('쉼 없는 녹음에서도 목소리를 잡음', voiced / tr.f0.length > 0.9, (100 * voiced / tr.f0.length).toFixed(0) + '%');
+}
+
+// ---- 7. 숨이 모자란 사람: 프레이즈 끝 음이 처지고 긴 음을 일찍 끊음 ----
+{
+  const ph = [];
+  let t = 0.5;
+  for (let k = 0; k < 8; k++) {
+    for (let j = 0; j < 5; j++) { ph.push({ start: t, dur: 0.5, midi: 60 + ((j * 2) % 7) }); t += 0.55; }
+    ph.push({ start: t, dur: 1.6, midi: 62, last: true }); t += 1.6 + 0.6;
+  }
+  const song2 = mix(renderVoice(ph, sr, t + 1, { seed: 11 }), renderBacking(sr, t + 1));
+  const user2 = ph.map((m) => (m.last ? { ...m, start: m.start + 0.12, dur: 0.9, droop: -90 } : { ...m, start: m.start + 0.12 }));
+  const v = addNoise(renderVoice(user2, sr, t + 1, { seed: 12 }), 0.0015);
+  const rep7 = await analyzeSession({ mic: v, sr, ref: song2, latencyMs: 120, extractMelody });
+  const b = rep7.breath;
+  check('긴 음을 일찍 끊는 것을 알아챔', b && b.cutRate != null && b.cutRate >= 0.5, b ? `끊음 ${b.cutShort.length}/${b.longRef}` : '없음');
+  check('프레이즈 끝이 무너지는 것을 알아챔', b && b.weakEndRate != null && b.weakEndRate >= 0.3, b ? `무너진 끝 ${b.weakEnds.length}/${b.longPhrases}` : '없음');
+  const { coach } = await import('../js/coach.js');
+  const adv = coach(rep7);
+  check('코칭에 호흡 고칠 점이 나옴', adv.findings.some((f) => f.area === '호흡' && f.tone === 'fix'), adv.findings.filter((f) => f.tone === 'fix').map((f) => f.title).join(' / '));
+  check('연습 순서가 나옴', adv.plan.length >= 3, adv.plan.map((x) => x.title).join(' / '));
 }
 
 console.log(fails ? `\n실패 ${fails}개` : '\n모두 통과');

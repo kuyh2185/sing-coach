@@ -3,8 +3,10 @@ import { AudioIO, monoOf, measureLatency } from './audio.js';
 import { HOP, hzToMidi, noteKo, noteName, segmentNotes, median } from './dsp.js';
 import { fitRegisterModel } from './analyze.js';
 import { coach, mmss } from './coach.js';
-import { drawLive, drawReport, drawOverview } from './draw.js';
+import { drawLive, drawReport, drawOverview, drawReplay, barsOf, GRADE } from './draw.js';
 import { data, save, getMelody, putMelody } from './store.js';
+import { makePractice, DRILLS, THEORY } from './practice.js';
+import { playTones, stopTones } from './tone.js';
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -36,22 +38,26 @@ const S = {
   trail: [], center: 60, guideShift: 0, silentTab: 0,
   rep: null, mic: null, advice: null, session: null,
   rv: { start: 0, span: 20, cursor: null },
+  song: null, loop: null, rp: null,
   hooks: {},
 };
 window.__app = { io, S, call, data };
+queueMicrotask(() => { window.__app.practice = practice; });
 
 // ---------- 화면 바꾸기 ----------
 function show(view) {
   if (S.view === 'stage' && view !== 'stage' && S.rec) cancelRec();
-  if (view === 'home' || view === 'history') { stopAllSound(); io.closeTab(); }
+  if (view === 'home' || view === 'history' || view === 'practice') { stopAllSound(); io.closeTab(); }
+  if (S.view === 'practice' && view !== 'practice') practice.stop();
   S.view = view;
-  for (const v of ['home', 'stage', 'report', 'history']) $('v-' + v).hidden = v !== view;
-  document.querySelectorAll('.navbtn').forEach((b) => b.classList.toggle('on', b.dataset.view === (view === 'history' ? 'history' : 'home')));
+  for (const v of ['home', 'stage', 'report', 'history', 'practice']) $('v-' + v).hidden = v !== view;
+  document.querySelectorAll('.navbtn').forEach((b) => b.classList.toggle('on', b.dataset.view === (view === 'history' || view === 'practice' ? view : 'home')));
   const dock = $('playerDock');
   dock.hidden = !(S.src === 'yt' && S.yt.videoId && (view === 'stage' || view === 'report'));
   dock.classList.toggle('small', view === 'report');
   if (view === 'home') renderHome();
   if (view === 'history') renderHistory();
+  if (view === 'practice') renderPractice();
   if (view === 'stage') requestAnimationFrame(stageLoop);
   window.scrollTo(0, 0);
 }
@@ -59,6 +65,9 @@ document.querySelectorAll('[data-view]').forEach((b) => b.addEventListener('clic
 
 function stopAllSound() {
   io.stopPlay();
+  stopTones();
+  stopLoop();
+  if (S.rp && S.rp.playing) { S.rp.playing = false; $('rpStop').hidden = true; $('rpPlay').hidden = false; }
   try { if (S.yt.player && S.yt.player.pauseVideo) S.yt.player.pauseVideo(); } catch (e) { /* 재생기 준비 전 */ }
 }
 
@@ -307,6 +316,7 @@ function cancelRec() {
 }
 
 io.onLevel = (l) => {
+  if (S.view === 'practice') { practice.onLevel(l); return; }
   const w = (v) => Math.min(100, Math.round(Math.sqrt(v) * 190)) + '%';
   if (S.view === 'home') $('homeMicBar').style.width = w(l.mic);
   if (S.calMeter) S.calMeter.style.width = w(l.mic);
@@ -376,14 +386,19 @@ async function finish() {
   const msg = { cmd: 'analyze', mic: rec.mic, sr: rec.sr, registerModel: data.register || null, latencyMs: null };
   const transfer = [rec.mic.buffer];
   let noSong = false;
+  S.song = null;
   if (S.src === 'yt' || S.src === 'tab') {
-    if (rec.tabPeak > 0.0002) { msg.ref = rec.tab; transfer.push(rec.tab.buffer); } else noSong = true;
+    if (rec.tabPeak > 0.0002) { S.song = rec.tab.slice(); msg.ref = rec.tab; transfer.push(rec.tab.buffer); } else noSong = true;
     if (lat && lat.tab != null) msg.latencyMs = lat.tab;
   } else if (S.src === 'file') {
     const off = S.file.t0 - rec.startSec;
     const need = Math.min(S.file.mono.length, Math.max(0, Math.ceil((dur - off + 1) * rec.sr)));
     msg.ref = S.file.mono.slice(0, need); transfer.push(msg.ref.buffer);
     msg.refOffsetSec = off;
+    // 다시 듣기용: 내 녹음과 같은 시간축의 노래
+    const song = new Float32Array(rec.mic.length), sh = Math.round(off * rec.sr);
+    for (let i = Math.max(0, sh); i < song.length && i - sh < S.file.mono.length; i++) song[i] = S.file.mono[i - sh];
+    S.song = song;
     S.file.off = off;
     if (lat) msg.latencyMs = lat.mic;
   }
@@ -420,8 +435,12 @@ async function afterAnalysis() {
     sungSec: Math.round(rep.sungSec),
     scores: { pitch: rep.pitch ? rep.pitch.score : null, rhythm: rep.rhythm ? rep.rhythm.score : null, stability: rep.stability ? rep.stability.score : null },
     reg: rep.register ? { chest: rep.register.chest, mix: rep.register.mix, falsetto: rep.register.falsetto } : null,
+    perfect: rep.judge ? Math.round((rep.judge.perfect / rep.judge.total) * 100) : null,
+    judge: rep.judge ? { perfect: rep.judge.perfect, great: rep.judge.great, good: rep.judge.good, miss: rep.judge.miss } : null,
     headline: S.advice.headline,
   };
+  if (rep.range && rep.sungSec >= 15) { data.voice = { low: rep.range.low, high: rep.range.high, at: Date.now() }; }
+  data.lastPlan = S.advice.plan || null;
   S.session = ses;
   if (rep.sungSec >= 8) { data.sessions.push(ses); save(); }
   // 유튜브: 뽑은 멜로디를 영상 시각 기준으로 저장해 다음에 음정 막대로 쓴다
@@ -469,10 +488,15 @@ function renderReport() {
     $('regChest').textContent = pc(g.chest) + '%'; $('regMix').textContent = pc(g.mix) + '%'; $('regFal').textContent = pc(g.falsetto) + '%';
     $('regNote').textContent = (g.flipMidi != null ? `대략 ${noteKo(g.flipMidi)}(${noteName(g.flipMidi)})부터 가성으로 넘어가요. ` : '') + (g.calibrated ? '내 목소리 기준으로 추정했어요.' : '일반 기준으로 추정한 값이라 참고만 해 주세요.');
   }
-  $('findings').innerHTML = adv.findings.length ? adv.findings.map((f) => `<div class="finding ${f.tone}"><h4><span class="tag">${esc(f.area)}</span>${esc(f.title)}</h4><p>${esc(f.detail)}</p>${f.drill ? `<div class="drill"><b>연습</b>${esc(f.drill)}</div>` : ''}</div>`).join('') : '<p class="empty">특별히 짚을 점이 없어요.</p>';
+  $('findings').innerHTML = adv.findings.length ? adv.findings.map(findingHtml).join('') : '<p class="empty">특별히 짚을 점이 없어요.</p>';
+  bindActions($('findings'), adv.findings);
+  renderJudge();
+  renderPlan($('plan'), adv.plan);
+  $('planCard').hidden = !(adv.plan && adv.plan.length);
   $('worstCard').hidden = !adv.worst.length;
-  $('worst').innerHTML = adv.worst.map((w, i) => `<div class="worstrow"><span class="when">${mmss(w.s)}~${mmss(w.e)}</span><span class="why">${esc(w.why)}</span><button class="ghost sm" data-i="${i}">보기</button></div>`).join('');
-  $('worst').querySelectorAll('button').forEach((b) => b.addEventListener('click', () => {
+  $('worst').innerHTML = adv.worst.map((w, i) => `<div class="worstrow"><span class="when">${mmss(w.s)}~${mmss(w.e)}</span><span class="why">${esc(w.why)}</span><span class="wbtns">${S.src === 'yt' ? `<button class="ghost sm" data-slow="${i}">느리게 반복</button>` : ''}<button class="ghost sm" data-i="${i}">보기</button></span></div>`).join('');
+  $('worst').querySelectorAll('[data-slow]').forEach((b) => b.addEventListener('click', () => slowLoop(adv.worst[+b.dataset.slow])));
+  $('worst').querySelectorAll('[data-i]').forEach((b) => b.addEventListener('click', () => {
     const w = adv.worst[+b.dataset.i];
     S.rv.span = Math.max(8, Math.min(30, w.e - w.s + 4));
     S.rv.start = Math.max(0, w.s - 2); S.rv.cursor = w.s;
@@ -496,7 +520,7 @@ function paintReport() {
   drawReport($('repCanvas'), S.rep, S.rv);
   drawOverview($('repOver'), S.rep, S.rv);
 }
-window.addEventListener('resize', () => { paintReport(); });
+window.addEventListener('resize', () => { paintReport(); paintReplay(); });
 const canvasTime = (ev) => { const r = $('repCanvas').getBoundingClientRect(); return S.rv.start + (Math.max(0, ev.clientX - r.left - 34) / (r.width - 34)) * S.rv.span; };
 $('repCanvas').addEventListener('click', (ev) => { S.rv.cursor = canvasTime(ev); if (io.playing) playMine(); else paintReport(); });
 $('repCanvas').addEventListener('wheel', (ev) => {
@@ -545,6 +569,122 @@ $('repPlayRef').addEventListener('click', () => {
   $('repStop').hidden = false;
 });
 $('repStop').addEventListener('click', () => { stopAllSound(); $('repStop').hidden = true; });
+
+// ---------- 코칭 카드: 왜 → 이렇게 → 소리로 확인 + 들어 보기 + 연습실 ----------
+function findingHtml(f, i) {
+  const listen = (f.listen || []).filter(Boolean);
+  return `<div class="finding ${f.tone}"><h4><span class="tag">${esc(f.area)}</span>${esc(f.title)}</h4><p>${esc(f.detail)}</p>` +
+    (f.why ? `<div class="why"><b>왜 그래요</b>${esc(f.why)}</div>` : '') +
+    (f.steps && f.steps.length ? `<div class="steps"><b>이렇게 해 보세요</b><ol>${f.steps.map((x) => `<li>${esc(x)}</li>`).join('')}</ol></div>` : '') +
+    (f.check ? `<div class="check"><b>소리로 확인</b>${esc(f.check)}</div>` : '') +
+    (listen.length || f.drill ? `<div class="acts">${listen.map((l, j) => `<button class="ghost sm listen" data-f="${i}" data-l="${j}">▶ ${esc(l.label)}</button>`).join('')}${f.drill ? `<button class="primary sm" data-f="${i}" data-drill="1">연습실: ${esc(f.drill.label || DRILLS[f.drill.id].name)}</button>` : ''}</div>` : '') +
+    '</div>';
+}
+function bindActions(root, items) {
+  root.querySelectorAll('[data-l]').forEach((b) => b.addEventListener('click', () => listen(items[+b.dataset.f].listen.filter(Boolean)[+b.dataset.l])));
+  root.querySelectorAll('[data-drill]').forEach((b) => b.addEventListener('click', () => goDrill(items[+b.dataset.f].drill)));
+}
+async function listen(l) {
+  stopAllSound();
+  await io.ensure();
+  if (l.notes) playTones(io.ctx, l.notes);
+  else if (l.clip && S.mic) io.play(S.mic, { offset: Math.max(0, l.clip.s), duration: Math.max(0.5, l.clip.e - l.clip.s) });
+}
+function goDrill(d) {
+  stopAllSound();
+  show('practice');
+  practice.open(d);
+}
+function renderPlan(el, plan, onDrill = goDrill) {
+  if (!plan || !plan.length) { el.innerHTML = ''; return; }
+  el.innerHTML = plan.map((x, i) => `<li><b>${esc(x.title)}</b><p>${esc(x.how)}</p>${x.drill ? `<button class="ghost sm" data-p="${i}">연습실에서 하기</button>` : ''}</li>`).join('');
+  el.querySelectorAll('[data-p]').forEach((b) => b.addEventListener('click', () => onDrill(plan[+b.dataset.p].drill)));
+}
+
+// ---------- 퍼펙트 판정과 다시 보기 ----------
+function renderJudge() {
+  const rep = S.rep, j = rep.judge;
+  $('judgeCard').hidden = !j;
+  if (!j) return;
+  $('judgeNote').textContent = rep.mode === 'ref' ? '(원곡 음마다)' : '(반주 없이: 반음 눈금 기준)';
+  const chip = (k) => `<div class="jc ${k}"><span>${GRADE[k].ko}</span><b>${j[k]}</b></div>`;
+  $('judgeRow').innerHTML = chip('perfect') + chip('great') + chip('good') + chip('miss') +
+    `<div class="jc combo"><span>최대 콤보</span><b>${j.maxCombo}</b></div>`;
+  $('rpSongWrap').hidden = !S.song;
+  const bars = barsOf(rep).filter((b) => b.grade);
+  S.rp = { center: bars.length ? bars[0].m : 60, t: bars.length ? Math.max(0, bars[0].s - 1) : 0, hud: '' };
+  paintReplay();
+}
+function paintReplay() {
+  if (!S.rep || !S.rp || S.view !== 'report') return;
+  const rep = S.rep, t = S.rp.t;
+  const bars = barsOf(rep).filter((b) => b.grade);
+  const near = bars.filter((b) => b.e > t - 1 && b.s < t + 3).map((b) => b.m);
+  let tgt = near.length ? median(near) : null;
+  if (tgt == null) { const f = rep.userF0[Math.floor(t / rep.hop)]; if (f > 0) tgt = hzToMidi(f); }
+  if (tgt != null) S.rp.center += (tgt - S.rp.center) * (S.rp.playing ? 0.05 : 1);
+  drawReplay($('replayCanvas'), rep, { t, center: S.rp.center });
+  const done = bars.filter((b) => b.e <= t);
+  let combo = 0;
+  for (const b of done) combo = b.grade === 'miss' ? 0 : combo + 1;
+  const c = (k) => done.filter((b) => b.grade === k).length;
+  const hud = done.length ? `<b>${combo >= 3 ? combo + ' 콤보' : ''}</b><span>퍼펙트 ${c('perfect')} · 그레이트 ${c('great')} · 굿 ${c('good')} · 미스 ${c('miss')}</span>` : '';
+  if (hud !== S.rp.hud) { $('rpHud').innerHTML = hud; S.rp.hud = hud; }
+}
+$('rpPlay').addEventListener('click', async () => {
+  stopAllSound();
+  await io.ensure();
+  const from = S.rp.t;
+  const extra = S.song && $('rpSong').checked ? [{ samples: S.song, gain: 0.55 }] : [];
+  io.play(S.mic, { offset: from, extra, onEnd: () => { S.rp.playing = false; $('rpStop').hidden = true; $('rpPlay').hidden = false; } });
+  S.rp.playing = true;
+  $('rpStop').hidden = false; $('rpPlay').hidden = true;
+  const tick = () => {
+    const pos = io.playPos;
+    if (pos == null || !S.rp.playing || S.view !== 'report') return;
+    S.rp.t = pos;
+    paintReplay();
+    requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
+});
+$('rpStop').addEventListener('click', () => { stopAllSound(); S.rp.playing = false; $('rpStop').hidden = true; $('rpPlay').hidden = false; });
+$('replayCanvas').addEventListener('wheel', (ev) => {
+  if (S.rp.playing) return;
+  ev.preventDefault();
+  S.rp.t = Math.max(0, Math.min(S.rep.durationSec, S.rp.t + (ev.deltaX || ev.deltaY) / 200));
+  paintReplay();
+}, { passive: false });
+
+// ---------- 유튜브 구간 느리게 반복(음높이는 그대로, 0.75배속) ----------
+function slowLoop(w) {
+  stopAllSound();
+  const p = S.yt.player;
+  const vs = videoTimeAt(Math.max(0, w.s - 1)), ve = videoTimeAt(w.e + 0.5);
+  if (!p || vs == null || ve == null) return;
+  try { p.setPlaybackRate(0.75); } catch (e) { /* 지원 안 함 */ }
+  p.seekTo(vs, true); p.playVideo();
+  S.loop = setInterval(() => { try { if (p.getCurrentTime() > ve) p.seekTo(vs, true); } catch (e) { /* 무시 */ } }, 150);
+  $('repStop').hidden = false;
+  $('playerDock').scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+function stopLoop() {
+  if (!S.loop) return;
+  clearInterval(S.loop); S.loop = null;
+  try { S.yt.player.setPlaybackRate(1); } catch (e) { /* 무시 */ }
+}
+
+// ---------- 연습실 ----------
+const practice = makePractice({ io, $, ensureMic: async () => io.micOn || turnMicOn(), getRange: () => data.voice || null });
+function renderPractice() {
+  $('drillPick').innerHTML = Object.entries(DRILLS).map(([id, d]) => `<button class="pick" data-d="${id}"><b>${esc(d.name)}</b><span>${esc(d.short)}</span></button>`).join('');
+  $('drillPick').querySelectorAll('[data-d]').forEach((b) => b.addEventListener('click', () => practice.open({ id: b.dataset.d })));
+  const plan = data.lastPlan;
+  $('pracPlanCard').hidden = !(plan && plan.length);
+  if (plan) renderPlan($('pracPlan'), plan, (d) => practice.open(d));
+  $('theory').innerHTML = THEORY.map((t, i) => `<details class="theory"><summary>${esc(t.t)}</summary><div class="why"><b>원리</b>${esc(t.why)}</div><div class="steps"><b>몸으로</b><ol>${t.body.map((x) => `<li>${esc(x)}</li>`).join('')}</ol></div><div class="check"><b>소리로 확인</b>${esc(t.check)}</div>${t.drill ? `<div class="acts"><button class="primary sm" data-t="${i}">${esc(DRILLS[t.drill].name)} 해 보기</button></div>` : ''}</details>`).join('');
+  $('theory').querySelectorAll('[data-t]').forEach((b) => b.addEventListener('click', () => practice.open({ id: THEORY[+b.dataset.t].drill })));
+}
 $('repAgain').addEventListener('click', () => { stopAllSound(); S.trail = []; setRecUi(false); show('stage'); stageMsg(); });
 $('repHome').addEventListener('click', () => show('home'));
 

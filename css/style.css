@@ -165,6 +165,66 @@ input[type='file'] { width: 100%; padding: 12px; border: 1px dashed var(--line);
 .foot { max-width: 860px; margin: 0 auto; padding: 0 20px 40px; color: var(--muted); font-size: 13px; }
 .foot p { margin: 0; }
 
+/* ---------- 코칭 카드 자세히 ---------- */
+.finding .why, .finding .steps, .finding .check, .theory .why, .theory .steps, .theory .check { margin-top: 10px; font-size: 15px; color: var(--text); }
+.finding .why b, .finding .steps b, .finding .check b, .theory .why b, .theory .steps b, .theory .check b { display: block; margin-bottom: 2px; font-size: 13px; color: var(--voice); }
+.finding .check b, .theory .check b { color: var(--ref); }
+.finding .steps ol, .theory .steps ol, .plan { margin: 0; padding-left: 20px; }
+.finding .steps li + li, .theory .steps li + li { margin-top: 4px; }
+.acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.primary.sm { padding: 8px 12px; font-size: 14px; border-radius: 12px; }
+.ghost.listen { color: var(--ref); }
+
+/* ---------- 퍼펙트 판정 ---------- */
+.judge { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; }
+.jc { padding: 10px 12px; border-radius: 12px; background: var(--bg); border: 1px solid var(--line); min-width: 0; }
+.jc span { display: block; font-size: 13px; font-weight: 700; }
+.jc b { display: block; font-size: 26px; line-height: 1.2; font-variant-numeric: tabular-nums; }
+.jc.perfect span { color: #5fd4c4; } .jc.great span { color: #8fb8ff; } .jc.good span { color: #ffd166; } .jc.miss span { color: #ff6b6b; } .jc.combo span { color: var(--muted); }
+#replayCanvas { display: block; width: 100%; height: clamp(220px, 32vh, 300px); border-top: 1px solid var(--line); }
+.rphud { position: absolute; left: 44px; top: 10px; pointer-events: none; }
+.rphud b { display: block; font-size: 22px; color: var(--voice); line-height: 1.2; }
+.rphud span { font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.chk { display: inline-flex; align-items: center; gap: 6px; margin: 0; font-size: 14px; color: var(--muted); font-weight: 600; }
+.plan li { padding: 10px 0; border-top: 1px solid var(--line); }
+.plan li:first-child { border-top: 0; padding-top: 0; }
+.plan li b { display: block; }
+.plan li p { margin: 2px 0 8px; color: var(--muted); font-size: 15px; }
+.wbtns { display: flex; gap: 6px; flex: none; }
+
+/* ---------- 연습실 ---------- */
+.lead { margin: 0; color: var(--muted); }
+.drillpick { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; }
+.pick { display: flex; flex-direction: column; gap: 2px; padding: 14px 12px; border-radius: 14px; background: var(--surface); border: 1px solid var(--line); text-align: left; }
+.pick b { font-size: 16px; }
+.pick span { font-size: 13px; color: var(--muted); line-height: 1.4; }
+.pick:hover { border-color: var(--voice); }
+#drillCanvas { display: block; width: 100%; height: clamp(200px, 30vh, 280px); }
+.drillread { position: absolute; top: 12px; right: 14px; text-align: right; pointer-events: none; max-width: 60%; }
+.drillread b { display: block; font-size: 24px; line-height: 1.2; letter-spacing: -0.02em; }
+.drillread span { font-size: 14px; color: var(--muted); }
+.needle .track, .level .track { position: relative; height: 22px; border-radius: 99px; background: var(--bg); border: 1px solid var(--line); overflow: hidden; }
+.needle .zone { position: absolute; left: calc(50% - 12.5%); width: 25%; top: 0; bottom: 0; background: rgba(95, 212, 196, 0.2); }
+.needle .mid { position: absolute; left: 50%; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--ref); }
+.needle b { position: absolute; top: 3px; width: 16px; height: 16px; margin-left: -8px; border-radius: 50%; background: var(--muted); left: 50%; opacity: 0.25; transition: left 0.08s linear; }
+.needle b.ok { background: var(--ref); } .needle b.near { background: var(--warn); } .needle b.off { background: var(--bad); }
+.needle.win .track { box-shadow: 0 0 0 3px rgba(95, 212, 196, 0.5); }
+.scale { display: flex; justify-content: space-between; margin-top: 4px; font-size: 12px; color: var(--muted); }
+.needle p { margin: 8px 0 0; font-weight: 700; min-height: 1.6em; }
+.level i { position: absolute; top: 0; bottom: 0; background: rgba(95, 212, 196, 0.25); border-left: 1px solid var(--ref); border-right: 1px solid var(--ref); }
+.level b { position: absolute; left: 0; top: 5px; height: 10px; width: 0; border-radius: 99px; background: var(--voice); transition: width 0.06s linear; }
+.drillbtns { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+.dres { margin-top: 14px; padding: 12px 14px; border-radius: 12px; background: var(--bg); }
+.dres b { font-size: 20px; }
+.dlist { margin: 10px 0 0; padding-left: 20px; font-size: 15px; }
+.dlist li + li { margin-top: 4px; }
+.okc { color: var(--ref); font-weight: 700; font-size: 13px; margin-left: 4px; }
+.badc { color: var(--bad); font-weight: 700; font-size: 13px; margin-left: 4px; }
+details.theory { padding: 12px 0; border-top: 1px solid var(--line); }
+details.theory:first-child { border-top: 0; padding-top: 0; }
+details.theory summary { cursor: pointer; font-weight: 700; }
+details.theory[open] summary { margin-bottom: 4px; }
+
 @media (max-width: 560px) {
   main { padding: 16px 14px 32px; }
   .card { padding: 16px; }
@@ -178,6 +238,10 @@ input[type='file'] { width: 100%; padding: 12px; border: 1px dashed var(--line);
   .meters { grid-template-columns: 1fr 1fr; }
   .time { grid-column: 1 / -1; }
   .preprow { grid-template-columns: 1fr; }
+  .judge { grid-template-columns: repeat(3, 1fr); }
+  .drillpick { grid-template-columns: repeat(2, 1fr); }
+  .worstrow { flex-wrap: wrap; }
+  #replayCanvas { height: 240px; }
   .prepact { justify-content: stretch; }
   .prepact > * { flex: 1; }
   .prepact select { max-width: none; }

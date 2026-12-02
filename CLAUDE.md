@@ -12,8 +12,12 @@ Singing practice site: listens to the user sing, scores pitch / rhythm / stabili
 - Sources: `yt` (YouTube IFrame player inside the page + `getDisplayMedia({preferCurrentTab})` tab-audio capture), `tab` (capture another tab; needed because TJ karaoke videos block embedding, error 101/150), `file` (decodeAudioData), `free` (no reference).
 - `js/recorder-worklet.js` records mic (input 0) and song (input 1) on one sample clock. After the take, `js/worker.js` runs `analyzeSession` (`js/analyze.js`): YIN+Viterbi pitch track of the voice, Melodia melody of the song (`voicingTolerance 1.4`, range 100–1200 Hz, hop 10 ms — defaults miss ~40% of notes), lag search, per-note match (octave-folded), onset timing, vibrato/wobble, register from harmonic richness.
 - Latency: `measureLatency` plays clicks and finds them in the mic and tab streams. Tab capture itself lags ~110 ms; YouTube-mode correction = mic delay − tab delay (can be negative).
+- Ref notes get `target` = ref pitch moved to the octave the user actually sang (Melodia octave errors must never show up as note names), `grade` perfect/great/good/miss, and `inSong` (intros/interludes excluded). Weak notes, bands and song range all use `target`.
+- `breathStats` (analyze.js): phrases = voiced runs split by ≥250 ms gaps; weak ends, cut-short long notes, mid-melody breaths, late-phrase pitch drop, loudness wobble. Thresholds tuned on synthetic voices only.
+- Coaching findings carry `why/steps/check/listen/drill`; `listen` plays synthetic tones (`js/tone.js`) or a clip of the take; `drill` opens the practice room (`js/practice.js`, live pitch via `io.onLevel`, nothing recorded).
 - Extracted melody is stored per video id in IndexedDB (video-time axis) and shown as guide bars from the second take.
 
 ## Testing notes
 - `--mute-audio` and `--use-fake-device-for-media-stream` both break tab-audio capture in tests (silence / fake beep). `test/e2e-yt.mjs` runs unmuted at 3% player volume; YouTube errors in headless when unmuted, so use `headed`.
-- Not yet verified with a real human voice: register estimate accuracy and melody extraction on dense mixes. Thresholds live in `chestness()` (analyze.js) and `makeMelodyExtractor` (melody.js).
+- Not yet verified with a real human voice: register estimate accuracy, melody extraction on dense mixes, and breath thresholds. Thresholds live in `chestness()`/`breathStats()` (analyze.js) and `makeMelodyExtractor` (melody.js).
+- `test/e2e-file.mjs` also drives the practice room by plugging an oscillator in as the mic (`io.useMicStream`).

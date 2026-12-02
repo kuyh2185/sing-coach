@@ -78,6 +78,53 @@ try {
   const pos = await page.evaluate(() => window.__app.io.playPos);
   check('내 녹음 다시 듣기', pos != null && pos > 0, 'pos ' + pos);
   await page.click('#repStop');
+  // 퍼펙트 판정 카드와 다시 보기
+  const jd = await page.evaluate(() => ({ shown: !document.getElementById('judgeCard').hidden, chips: [...document.querySelectorAll('#judgeRow .jc b')].map((b) => +b.textContent), weak: [...document.querySelectorAll('.finding h4')].map((e) => e.textContent).filter((t) => /불안한 음|에서 음이/.test(t)), steps: document.querySelectorAll('.finding .steps').length, plan: document.querySelectorAll('#plan li').length }));
+  check('퍼펙트 판정 카드가 보임', jd.shown && jd.chips[0] > 0, JSON.stringify(jd.chips));
+  check('코칭에 "이렇게 해 보세요" 단계가 있음', jd.steps >= 1, jd.steps + '개, 약한 음: ' + jd.weak.join(' / '));
+  check('오늘의 연습 순서가 있음', jd.plan >= 3, jd.plan + '줄');
+  const t0 = await page.evaluate(() => window.__app.S.rp.t);
+  await page.click('#rpPlay');
+  await page.waitForTimeout(1500);
+  await page.screenshot({ path: path.join(shots, 'replay.png'), clip: await page.locator('#judgeCard').boundingBox() });
+  const t1 = await page.evaluate(() => window.__app.S.rp.t);
+  check('판정 보며 다시 듣기가 흘러감', t1 > t0 + 0.8, `${t0.toFixed(1)} → ${t1.toFixed(1)}초`);
+  await page.click('#rpStop');
+  const lb = page.locator('.finding .listen').first();
+  if (await lb.count()) { await lb.click(); await page.waitForTimeout(300); }
+  await page.screenshot({ path: path.join(shots, 'report2.png'), fullPage: true });
+
+  // 연습실: 음 맞추기 — 목표 음(라3, 220Hz)을 내는 소리를 마이크 자리에 꽂는다
+  await page.click('.navbtn[data-view="practice"]');
+  await page.waitForSelector('#v-practice:not([hidden])');
+  const feed = (hz) => page.evaluate((hz) => {
+    const { io } = window.__app;
+    const dest = io.ctx.createMediaStreamDestination();
+    const o = io.ctx.createOscillator(); o.type = 'sawtooth'; o.frequency.value = hz;
+    const g = io.ctx.createGain(); g.gain.value = 0.15;
+    const lp = io.ctx.createBiquadFilter(); lp.frequency.value = 2500;
+    o.connect(lp).connect(g).connect(dest); o.start();
+    window.__osc = o;
+    io.useMicStream(dest.stream);
+  }, hz);
+  await page.evaluate(() => window.__app.practice.open({ id: 'match', notes: [57] }));
+  await feed(220 * Math.pow(2, 8 / 1200)); // 8센트 높게
+  await page.click('#drillBtns button:first-child');
+  await page.waitForFunction(() => /퍼펙트/.test(document.getElementById('needleText').textContent), null, { timeout: 8000 }).catch(() => {});
+  const mt = await page.evaluate(() => document.getElementById('needleText').textContent + ' | ' + document.getElementById('drillResult').textContent);
+  check('음 맞추기: 맞는 음을 내면 퍼펙트', /퍼펙트/.test(mt), mt.slice(0, 80));
+  await page.screenshot({ path: path.join(shots, 'practice-match.png'), fullPage: true });
+  // 긴 음 곧게
+  await page.evaluate(() => window.__app.practice.open({ id: 'sustain', notes: [57] }));
+  await page.click('#drillBtns button:first-child');
+  await page.waitForFunction(() => /유지/.test(document.getElementById('drillResult').textContent), null, { timeout: 12000 }).catch(() => {});
+  const sr2 = await page.evaluate(() => document.getElementById('drillResult').textContent);
+  check('긴 음 곧게: 결과가 나옴', /유지/.test(sr2) && /흔들림/.test(sr2), sr2.replace(/\s+/g, ' ').slice(0, 90));
+  await page.evaluate(() => window.__osc.stop());
+  await page.screenshot({ path: path.join(shots, 'practice-sustain.png'), fullPage: true });
+  await page.click('details.theory summary');
+  check('원리 카드가 9개', (await page.locator('details.theory').count()) === 9);
+
   await page.click('.navbtn[data-view="history"]');
   await page.screenshot({ path: path.join(shots, 'history.png'), fullPage: true });
   check('기록 화면에 한 줄', (await page.locator('.hist').count()) === 1);

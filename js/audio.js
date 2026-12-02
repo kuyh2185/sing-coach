@@ -117,22 +117,31 @@ export class AudioIO {
   }
 
   // 소리 조각 재생. when: 오디오 시계 기준 시작 시각(없으면 지금). 반환: 실제 시작 시각
-  play(samples, { offset = 0, duration, when, onEnd, gain = 1 } = {}) {
+  // extra: 같은 시각에 함께 틀 소리들 [{samples, gain}] (다시 보기에서 노래 소리를 같이 틀 때)
+  play(samples, { offset = 0, duration, when, onEnd, gain = 1, extra = [] } = {}) {
     this.stopPlay();
-    const buf = samples instanceof AudioBuffer ? samples : (() => { const b = this.ctx.createBuffer(1, samples.length, this.sr); b.copyToChannel(samples, 0); return b; })();
-    const src = this.ctx.createBufferSource();
-    src.buffer = buf;
-    const g = this.ctx.createGain();
-    g.gain.value = gain;
-    src.connect(g).connect(this.ctx.destination);
+    const toBuf = (x) => (x instanceof AudioBuffer ? x : (() => { const b = this.ctx.createBuffer(1, x.length, this.sr); b.copyToChannel(x, 0); return b; })());
     const t = when ?? this.ctx.currentTime + 0.06;
-    src.start(t, Math.max(0, offset), duration);
-    src.onended = () => { if (this.playing && this.playing.src === src) this.playing = null; if (onEnd) onEnd(); };
-    this.playing = { src, t, offset };
+    const mk = (x, gn) => {
+      const src = this.ctx.createBufferSource();
+      src.buffer = toBuf(x);
+      const g = this.ctx.createGain();
+      g.gain.value = gn;
+      src.connect(g).connect(this.ctx.destination);
+      src.start(t, Math.max(0, offset), duration);
+      return src;
+    };
+    const src = mk(samples, gain);
+    const others = extra.map((e) => mk(e.samples, e.gain ?? 1));
+    src.onended = () => { if (this.playing && this.playing.src === src) { for (const o of this.playing.others) { try { o.stop(); } catch (e) { /* 끝남 */ } } this.playing = null; } if (onEnd) onEnd(); };
+    this.playing = { src, others, t, offset };
     return t;
   }
   stopPlay() {
-    if (this.playing) { try { this.playing.src.onended = null; this.playing.src.stop(); } catch (e) { /* 이미 끝남 */ } this.playing = null; }
+    if (this.playing) {
+      for (const s of [this.playing.src, ...(this.playing.others || [])]) { try { s.onended = null; s.stop(); } catch (e) { /* 이미 끝남 */ } }
+      this.playing = null;
+    }
   }
   // 지금 재생 중인 위치(초). 재생 중이 아니면 null
   get playPos() { return this.playing ? this.playing.offset + Math.max(0, this.ctx.currentTime - this.playing.t) : null; }

@@ -14,6 +14,7 @@
   <button class="brand" data-view="home" aria-label="처음으로"><span class="dot"></span>노래 코치</button>
   <nav>
     <button data-view="home" class="navbtn on">부르기</button>
+    <button data-view="practice" class="navbtn">연습실</button>
     <button data-view="history" class="navbtn">기록</button>
   </nav>
 </header>
@@ -135,6 +136,22 @@
     </div>
     <p class="headline" id="repHeadline"></p>
     <div class="scores" id="repScores"></div>
+    <div class="card flush" id="judgeCard">
+      <div class="cardpad">
+        <h3>퍼펙트 판정 <small id="judgeNote"></small></h3>
+        <div class="judge" id="judgeRow"></div>
+      </div>
+      <div class="rollwrap"><canvas id="replayCanvas"></canvas><div class="rphud" id="rpHud"></div></div>
+      <div class="cardpad repctl">
+        <button class="primary" id="rpPlay">판정 보며 다시 듣기</button>
+        <button class="ghost" id="rpStop" hidden>멈추기</button>
+        <label class="chk" id="rpSongWrap"><input type="checkbox" id="rpSong" checked> 노래 소리도 같이</label>
+      </div>
+    </div>
+    <div class="card" id="planCard">
+      <h3>오늘의 연습 순서 <small>10분 안팎</small></h3>
+      <ol class="plan" id="plan"></ol>
+    </div>
     <div class="card" id="regCard">
       <h3>진성·가성 <small>(추정)</small></h3>
       <div class="regbar" id="regBar"></div>
@@ -150,10 +167,10 @@
         <h3>음정 그림</h3>
         <div class="legend static">
           <span><i style="background:#ffb454"></i>내 목소리</span>
-          <span class="refonly"><i style="background:#5fd4c4"></i>맞음</span>
-          <span class="refonly"><i style="background:#ffd166"></i>살짝 어긋남</span>
-          <span class="refonly"><i style="background:#ff6b6b"></i>틀림</span>
-          <span class="refonly"><i style="background:#4a5068"></i>안 부름</span>
+          <span><i style="background:#5fd4c4"></i>퍼펙트</span>
+          <span><i style="background:#8fb8ff"></i>그레이트</span>
+          <span><i style="background:#ffd166"></i>굿</span>
+          <span><i style="background:#ff6b6b"></i>미스</span>
           <span><i style="background:#ff9f5a"></i>진성</span><span><i style="background:#7cc4ff"></i>가성</span>
         </div>
       </div>
@@ -179,6 +196,38 @@
     <div class="btnrow">
       <button class="primary big" id="repAgain">다시 부르기</button>
       <button class="ghost big" id="repHome">처음으로</button>
+    </div>
+  </section>
+
+  <!-- 연습실 -->
+  <section id="v-practice" hidden>
+    <div class="stagehead"><h2>연습실</h2><span class="chip">소리로 바로 확인</span></div>
+    <p class="lead">어려운 이론 대신, 몸으로 하는 동작 하나와 그 자리에서 듣고 보는 확인 방법을 짝지어 놨어요. 이어폰을 끼고 하면 더 정확해요.</p>
+    <div class="card" id="pracPlanCard" hidden>
+      <h3>지난 리포트에서 고른 연습</h3>
+      <ol class="plan" id="pracPlan"></ol>
+    </div>
+    <div class="drillpick" id="drillPick"></div>
+    <div class="card flush" id="drillPanel" hidden>
+      <div class="cardpad"><h3 id="drillTitle"></h3><p class="hint" id="drillHow"></p></div>
+      <div class="rollwrap"><canvas id="drillCanvas"></canvas><div class="drillread"><b id="drillBig"></b><span id="drillSub"></span></div></div>
+      <div class="cardpad">
+        <div class="needle" id="drillNeedle" hidden>
+          <div class="track"><i class="zone"></i><i class="mid"></i><b id="needleDot"></b></div>
+          <div class="scale"><span>낮음 −60</span><span>0</span><span>+60 높음</span></div>
+          <p id="needleText"></p>
+        </div>
+        <div class="level" id="drillLevel" hidden>
+          <div class="track"><i id="levelBand" hidden></i><b id="levelFill"></b></div>
+          <div class="scale"><span>작게</span><span>소리 크기</span><span>크게</span></div>
+        </div>
+        <div class="drillbtns" id="drillBtns"></div>
+        <div id="drillResult"></div>
+      </div>
+    </div>
+    <div class="card">
+      <h3>원리 → 몸으로 → 소리로 확인</h3>
+      <div id="theory"></div>
     </div>
   </section>
 
