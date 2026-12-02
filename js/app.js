@@ -9,7 +9,9 @@ import { data, save, getMelody, putMelody } from './store.js';
 import { makePractice, DRILLS, THEORY } from './practice.js';
 import { playTones, stopTones } from './tone.js';
 
-const $ = (id) => document.getElementById(id);
+// 음정 그림을 작은 떠 있는 창(Document Picture-in-Picture)으로 옮겼을 때, 그 창의 요소도 찾는다
+let pipWin = null;
+const $ = (id) => document.getElementById(id) || (pipWin ? pipWin.document.getElementById(id) : null);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const io = new AudioIO();
@@ -42,7 +44,7 @@ const S = {
   song: null, loop: null, rp: null, live: null, gRange: null, pre: null, liveKey: '', lo: 48, hi: 68,
   hooks: {},
 };
-window.__app = { io, S, call, data };
+window.__app = { io, S, call, data, pip: () => pipWin };
 queueMicrotask(() => { window.__app.practice = practice; });
 
 // ---------- 화면 바꾸기 ----------
@@ -51,6 +53,7 @@ function show(view) {
   if (view === 'home' || view === 'history' || view === 'practice') { stopAllSound(); io.closeTab(); }
   if (S.view === 'practice' && view !== 'practice') practice.stop();
   if (S.pre && view !== 'stage') S.pre.cancel = true;
+  if (view !== 'stage' && pipWin) pipWin.close();
   S.view = view;
   for (const v of ['home', 'stage', 'report', 'history', 'practice']) $('v-' + v).hidden = v !== view;
   document.querySelectorAll('.navbtn').forEach((b) => b.classList.toggle('on', b.dataset.view === (view === 'history' || view === 'practice' ? view : 'home')));
@@ -60,7 +63,7 @@ function show(view) {
   if (view === 'home') renderHome();
   if (view === 'history') renderHistory();
   if (view === 'practice') renderPractice();
-  if (view === 'stage') requestAnimationFrame(stageLoop);
+  if (view === 'stage') kickStage();
   window.scrollTo(0, 0);
 }
 document.querySelectorAll('[data-view]').forEach((b) => b.addEventListener('click', () => show(b.dataset.view)));
@@ -242,7 +245,7 @@ function guideNotes(f0) {
 const TIPS = {
   yt: ['이어폰으로 들으면서 불러 주세요. 스피커로 틀면 반주가 마이크에 섞여요.', '시작을 누르면 "이 탭 공유" 창이 떠요. "탭 오디오도 공유"가 켜진 채로 허용해 주세요.', '부르고 싶은 부분부터 재생해도 돼요. 끝까지 안 불러도 부른 만큼만 분석해요.', '처음 부르는 영상은 "멜로디 미리 받기"를 누르면 2배속으로 한 번 틀어서 원곡 막대를 만들어요. 안 받고 그냥 불러도 되고, 그러면 두 번째부터 막대가 나와요.', '막대가 가운데 세로선에 닿을 때 그 높이로 부르면 돼요. 막대가 끝나는 순간 퍼펙트·그레이트·굿·미스가 떠요.'],
   file: ['이어폰으로 들으면서 불러 주세요.', '시작을 누르면 노래가 처음부터 재생돼요.', '막대가 가운데 세로선에 닿을 때 그 높이로 부르면 돼요. 막대가 끝나는 순간 판정이 떠요.'],
-  tab: ['시작을 누른 뒤 노래를 틀 탭을 고르고, "탭 오디오도 공유"를 켜 주세요.', '그 탭에서 노래를 틀고 이어폰으로 들으면서 부른 다음, 여기로 돌아와 끝내기를 눌러 주세요.'],
+  tab: ['시작을 누른 뒤 노래를 틀 탭을 고르고, "탭 오디오도 공유"를 켜 주세요.', '음정 그림 아래 "작은 창으로 띄우기"를 누르면, 노래방 탭으로 가도 음정이 그 위에 떠 있어요.', '그 탭에서 노래를 틀고 이어폰으로 들으면서 부른 다음, 작은 창이나 여기서 끝내기를 눌러 주세요.'],
   free: ['조용한 곳에서, 마이크와 한 뼘쯤 떨어져 불러 주세요.', '15초 넘게 불러야 분석할 수 있어요.'],
 };
 async function enterStage(videoId) {
@@ -439,7 +442,7 @@ $('btnOtherTab').addEventListener('click', () => {
   $('stageTitle').textContent = S.yt.title || '새 탭의 노래';
   $('stageTips').innerHTML = TIPS.tab.map((t) => `<li>${t}</li>`).join('');
   setRecUi(false);
-  stageMsg('새 탭에 영상을 열었어요. 여기서 "탭 고르고 시작"을 누르고, 목록에서 그 유튜브 탭을 고른 뒤 "탭 오디오도 공유"를 켜 주세요.');
+  stageMsg('새 탭에 영상을 열었어요. 여기서 "탭 고르고 시작"을 누르고, 목록에서 그 유튜브 탭을 고른 뒤 "탭 오디오도 공유"를 켜 주세요. 음정 그림은 "작은 창으로 띄우기"로 그 탭 위에 띄워 둘 수 있어요.');
 });
 $('btnCancel').addEventListener('click', () => { if (S.rec) { cancelRec(); stageMsg('녹음을 그만뒀어요.'); } else show('home'); });
 io.onTabEnded = () => { if (S.rec && (S.src === 'yt' || S.src === 'tab')) finish(); else if (S.view === 'stage') setRecUi(false); };
@@ -476,9 +479,19 @@ io.onLevel = (l) => {
   }
 };
 
-let lastMap = 0;
+let lastMap = 0, loopPending = false, loopGen = 0;
+// 다른 탭에 가 있으면 이 탭의 requestAnimationFrame이 멈추므로, 작은 창이 떠 있으면 그 창의 것으로 그린다
+function kickStage() {
+  if (loopPending) return;
+  loopPending = true;
+  const gen = loopGen;
+  (pipWin || window).requestAnimationFrame(() => { if (gen !== loopGen) return; loopPending = false; stageLoop(); });
+}
+// 그리는 창이 바뀔 때: 옛 창에 걸어 둔 예약은 버리고 새 창에서 다시 시작
+function restartStageLoop() { loopGen++; loopPending = false; if (S.view === 'stage') kickStage(); }
 function stageLoop() {
   if (S.view !== 'stage') return;
+  if (pipWin) syncPip();
   const now = performance.now() / 1000;
   if (S.src === 'yt' && now - lastMap > 0.2) { lastMap = now; mapSample(); }
   const recent = S.trail.filter((p) => p.midi != null && p.t > now - 2.5).map((p) => p.midi);
@@ -505,7 +518,47 @@ function stageLoop() {
   } else if (!last || now - last.t > 0.6 || last.midi == null) { $('nowName').textContent = '–'; $('nowCents').textContent = ''; }
   $('recTime').textContent = mmss(S.rec ? io.recSec : 0);
   if (S.rec && io.recSec > 720) finish();
-  requestAnimationFrame(stageLoop);
+  kickStage();
+}
+
+// ---------- 작은 떠 있는 창 ----------
+const canPip = 'documentPictureInPicture' in window;
+$('btnPip').hidden = !canPip;
+$('btnPip').addEventListener('click', () => (pipWin ? pipWin.close() : openPip()));
+$('btnPipBack').addEventListener('click', () => { if (pipWin) pipWin.close(); });
+async function openPip() {
+  let w;
+  try { w = await window.documentPictureInPicture.requestWindow({ width: 460, height: 340 }); }
+  catch (e) { stageMsg('작은 창을 열지 못했어요. 크롬·엣지 최신판에서 열어 주세요.', true); return; }
+  pipWin = w;
+  const d = w.document;
+  d.title = '노래 코치 음정';
+  for (const l of document.querySelectorAll('link[rel=stylesheet]')) { const n = d.createElement('link'); n.rel = 'stylesheet'; n.href = l.href; d.head.append(n); }
+  d.body.className = 'pip';
+  const bar = d.createElement('div');
+  bar.className = 'pipbar';
+  bar.innerHTML = '<span class="chip" id="pipChip">준비</span><b id="pipTitle"></b><button class="primary" id="pipFinish" hidden>끝내고 분석하기</button>';
+  bar.querySelector('#pipFinish').addEventListener('click', () => $('btnFinish').click());
+  const card = document.querySelector('.stagecard');
+  d.body.append(bar, card);
+  $('pipHolder').hidden = false;
+  $('btnPip').textContent = '원래 자리로 돌려놓기';
+  w.addEventListener('pagehide', () => {
+    $('pipHolder').after(card);
+    $('pipHolder').hidden = true;
+    $('btnPip').textContent = '작은 창으로 띄우기';
+    pipWin = null;
+    restartStageLoop();
+  });
+  restartStageLoop();
+}
+function syncPip() {
+  const d = pipWin.document;
+  d.getElementById('pipChip').textContent = $('stageChip').textContent;
+  d.getElementById('pipChip').classList.toggle('rec', S.rec);
+  d.getElementById('pipTitle').textContent = $('stageTitle').textContent;
+  d.getElementById('pipFinish').hidden = !S.rec;
+  d.body.classList.toggle('noguide', !S.live);
 }
 
 // ---------- 끝내고 분석 ----------
